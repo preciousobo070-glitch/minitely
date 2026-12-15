@@ -70,6 +70,27 @@ export function fmtOffset(ms) {
   return h ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`;
 }
 
+/** Ask Claude for JSON matching schema: the user's API key if set, otherwise Claude Code on this PC. */
+export async function askClaude({ system, prompt, schema, effort = "medium" }) {
+  if (!hasApiKey()) {
+    if (claudeCliAvailable() && !process.env.MINITELY_NO_CLAUDE_CODE) return askClaudeCli({ system, prompt, schema });
+    throw new Error("Minitely needs Claude for this. Add your Claude API key in Settings.");
+  }
+  const client = new Anthropic({ apiKey: config.anthropicKey });
+  const stream = client.messages.stream({
+    model: config.claudeModel,
+    max_tokens: 16000,
+    thinking: { type: "adaptive" },
+    output_config: { effort, format: { type: "json_schema", schema } },
+    system,
+    messages: [{ role: "user", content: prompt }],
+  });
+  const msg = await stream.finalMessage();
+  if (msg.stop_reason === "refusal") throw new Error("Claude declined to answer that");
+  if (msg.stop_reason === "max_tokens") throw new Error("The answer was cut off");
+  return JSON.parse(msg.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+}
+
 export async function summarize({ title, entries }) {
   if (!entries.length) {
     return { summary: ["No speech was captured during this call."], action_points: [] };

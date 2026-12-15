@@ -45,6 +45,8 @@ export const config = {
   admitTimeoutMinutes: num(process.env.ADMIT_TIMEOUT_MINUTES, 15),
   // Leave when the bot has been alone in the call for this many seconds.
   aloneLeaveSeconds: num(process.env.ALONE_LEAVE_SECONDS, 60),
+  // ...but before the call's scheduled end, wait this long (someone's network may have dropped).
+  aloneLeaveSecondsEarly: num(process.env.ALONE_LEAVE_SECONDS_EARLY, 300),
   // Leave if nobody has spoken for this many minutes (safety net).
   silenceLeaveMinutes: num(process.env.SILENCE_LEAVE_MINUTES, 10),
   // Hard cap on how long the bot stays in one call.

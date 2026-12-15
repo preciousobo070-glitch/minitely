@@ -6,6 +6,7 @@ import { chromium } from "playwright-core";
 import { attachAudioRecorder } from "./audio-capture.js";
 import path from "node:path";
 import { config, BOT_PROFILE_DIR, DATA_DIR } from "./config.js";
+import { events } from "./events.js";
 
 const DEBUG_FILE = path.join(DATA_DIR, "meet-debug.json");
 
@@ -94,9 +95,16 @@ async function joinMeeting(page, meetUrl) {
   if (!clicked) throw new Error("Could not find the Join button");
   log("join clicked, waiting to be let in");
 
-  const admitDeadline = Date.now() + config.admitTimeoutMinutes * 60e3;
+  const clickedAt = Date.now();
+  const admitDeadline = clickedAt + config.admitTimeoutMinutes * 60e3;
+  let toldWaiting = false;
   while (Date.now() < admitDeadline) {
     if (await inCall(page)) return;
+    // Still in the waiting room after 15 s: someone in the call has to click Admit.
+    if (!toldWaiting && Date.now() - clickedAt > 15000) {
+      toldWaiting = true;
+      events.emit("waiting");
+    }
     if (await pageSays(page, /denied your request|you can't join this call|removed from the meeting|meeting has ended/i)) {
       throw new Error("Not admitted to the call");
     }
@@ -267,6 +275,7 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
     await joinMeeting(page, meetUrl);
     joinedAt = Date.now();
     log("in the call");
+    events.emit("joined");
     await sleep(2000);
     await dismissPopups(page);
     if (!(await turnOnCaptions(page))) log("WARNING: captions not confirmed on yet, will keep trying");
@@ -329,7 +338,10 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
       if (isAlone(presence)) {
         if (!aloneSince) log("looks like everyone else left", JSON.stringify(presence));
         aloneSince ??= Date.now();
-        if (Date.now() - aloneSince > config.aloneLeaveSeconds * 1000) {
+        // Before the scheduled end, people may just have dropped (bad network): wait longer for them.
+        const early = scheduledEnd && Date.now() < Date.parse(scheduledEnd);
+        const waitSeconds = early ? Math.max(config.aloneLeaveSeconds, config.aloneLeaveSecondsEarly) : config.aloneLeaveSeconds;
+        if (Date.now() - aloneSince > waitSeconds * 1000) {
           endReason = "everyone else left";
           break;
         }

@@ -1,6 +1,6 @@
 // Minitely desktop app: window, tray icon, Google sign-in, setup and the control screen.
 // The note-taking itself lives in ../engine (calendar watcher, Meet bot, Whisper, notes, delivery).
-import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage, powerSaveBlocker } from "electron";
+import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage, powerSaveBlocker, nativeTheme, Notification } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,6 +109,41 @@ function prefs() {
   return engine.settings.loadSettings();
 }
 
+/** First name for the greeting, from the Google account. Never blocks start-up; the user can change it in Settings. */
+async function learnFirstName() {
+  try {
+    const name = await engine.auth.getDisplayName(auth);
+    engine.settings.setPrefs({ firstName: cleanName(name.split(/\s+/)[0]) });
+    win?.webContents.send("minitely:changed");
+  } catch (e) {
+    console.log("[name] couldn't read it from Google:", e.message);
+  }
+}
+const cleanName = (s) => String(s || "").replace(/[<>]/g, "").trim().slice(0, 30);
+
+/** Desktop notifications for the moments that matter. Clicking one opens the right page. */
+function notify(title, body, page) {
+  if (!(prefs().notify ?? true) || !Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: ICON, silent: false });
+  n.on("click", () => {
+    showWindow();
+    if (page) win?.webContents.send("minitely:goto", page);
+  });
+  n.on("show", () => console.log("[notify] shown:", title));
+  n.on("failed", (_e, err) => console.log("[notify] Windows refused it:", err));
+  n.show();
+}
+
+function listenForMoments() {
+  const ev = engine.events.events;
+  if (!app.isPackaged) globalThis.minitelyDev = { events: ev }; // lets the developer fire test notifications
+  const current = () => watcher?.status().currentTitle || "your call";
+  ev.on("waiting", () => notify("The bot is waiting to be let in", `Click Admit in "${current()}" so it can take notes.`, "live"));
+  ev.on("joined", () => notify("Minitely is in the call", `Taking notes in "${current()}".`, "live"));
+  ev.on("sent", (e) => notify("Your notes are ready", `"${e.title}" went to ${e.people === 1 ? "you" : `${e.people} people`}.`, "notes"));
+  ev.on("failed", (e) => notify(`Minitely couldn't take notes in "${e.title}"`, e.error, "home"));
+}
+
 /** Load the signed-in account into the engine and start the bot. */
 async function activate() {
   if (!engine.auth.isSignedIn()) return false;
@@ -116,8 +151,11 @@ async function activate() {
   const p = prefs();
   if (!p.account) engine.settings.setPrefs({ account: await engine.auth.getAccountEmail(auth) });
   config.ownerEmail = prefs().account;
+  if (prefs().firstName === undefined) learnFirstName();
   config.botEmail = (prefs().botEmail || "").toLowerCase();
   config.botName = prefs().botName || "Minitely";
+  config.announceInChat = prefs().announceInChat ?? true;
+  nativeTheme.themeSource = prefs().theme || "system";
   startBot();
   return true;
 }
@@ -221,7 +259,7 @@ function createWindow() {
     minHeight: 560,
     title: "Minitely",
     icon: ICON,
-    backgroundColor: "#f6f7f9",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#07090f" : "#f4f7f5",
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -303,11 +341,16 @@ handle("state", async () => {
   return {
     signedIn: Boolean(auth),
     account: p.account || null,
+    firstName: p.firstName || "",
     setupDone: Boolean(p.setupDone),
     defaultShare: p.defaultShare,
     autoInvite: Boolean(p.autoInvite && p.botEmail && engine.auth.hasScope(engine.auth.INVITE_SCOPE)),
     startWithWindows: p.startWithWindows ?? true,
     keepAwake: p.keepAwake ?? true,
+    notify: p.notify ?? true,
+    taskAgeDays: p.taskAgeDays ?? 90,
+    announceInChat: p.announceInChat ?? true,
+    theme: p.theme || "system",
     paused: Boolean(p.paused),
     bot: watcher ? { running: true, ...watcher.status() } : { running: false },
     whisper: engine.whisper.whisperStatus(),
@@ -323,7 +366,7 @@ handle("state", async () => {
 
 handle("signIn", async () => {
   await engine.auth.interactiveLogin();
-  engine.settings.setPrefs({ account: undefined });
+  engine.settings.setPrefs({ account: undefined, firstName: undefined });
   await activate();
   updateTray();
   showWindow();
@@ -360,10 +403,76 @@ handle("calls", async (fresh) => {
     taggedPrivate: m.private,
     share: engine.settings.shouldShare(m, s),
     join: engine.settings.shouldJoin(m, s),
+    live: Date.parse(m.start) - 5 * 60e3 <= Date.now() && Date.now() < Date.parse(m.end),
   }));
 });
 
+const MEET_LINK = /^(?:https?:\/\/)?meet\.google\.com\/([a-z]{3}-[a-z]{4}-[a-z]{3})(?:[/?#].*)?$/i;
+
+handle("joinNow", async ({ eventId, url } = {}) => {
+  if (!auth) throw new Error("Not signed in");
+  if (!watcher) throw new Error(prefs().paused ? "The bot is paused. Resume it first." : "The bot isn't running yet.");
+  const list = await engine.calendar.upcomingMeetings(auth, 1);
+  let m;
+  if (eventId) {
+    m = list.find((c) => c.eventId === eventId);
+    if (!m) throw new Error("That call isn't on your calendar any more.");
+  } else {
+    const code = MEET_LINK.exec(String(url || "").trim())?.[1]?.toLowerCase();
+    if (!code) throw new Error("That doesn't look like a Google Meet link (meet.google.com/abc-defg-hij).");
+    const meetUrl = `https://meet.google.com/${code}`;
+    // If it's a call on your calendar, use its title and guest list; otherwise notes go to you only.
+    m = list.find((c) => (c.meetUrl || "").toLowerCase().includes(code)) || {
+      eventId: null, key: meetUrl, title: "Google Meet call", start: new Date().toISOString(), end: null, meetUrl, attendees: [], organizer: "",
+    };
+  }
+  watcher.joinNow({ ...m, key: `${m.key}#manual-${Date.now()}` });
+  return m.title;
+});
+
 handle("recent", async () => engine.dashboard.recentNotes());
+const liveTitle = () => (watcher?.status().busy ? watcher.status().currentTitle : null);
+handle("notes", async () => engine.notes.listNotes(liveTitle()));
+handle("ask", async (question) => engine.ask.askMeetings(String(question || "")));
+handle("tasks", async () => engine.notes.listTasks(prefs().tasksDone || {}, prefs().tasksHidden || {}, prefs().taskAgeDays ?? 90));
+handle("hideTasks", async (keys) => {
+  const ok = (Array.isArray(keys) ? keys : []).map(String).filter((k) => /^[a-z0-9-]+#[a-z0-9]+$/.test(k));
+  const hidden = { ...(prefs().tasksHidden || {}) };
+  for (const k of ok) hidden[k] = new Date().toISOString();
+  engine.settings.setPrefs({ tasksHidden: hidden });
+  return ok.length;
+});
+handle("deleteNote", async ({ id, trashDoc } = {}) => {
+  id = String(id || "");
+  const { docId } = engine.notes.deleteNote(id, liveTitle());
+  // Forget its ticked and removed tasks too.
+  const drop = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !k.startsWith(`${id}#`)));
+  engine.settings.setPrefs({ tasksDone: drop(prefs().tasksDone), tasksHidden: drop(prefs().tasksHidden) });
+  let docTrashed = false;
+  if (trashDoc && docId && auth) {
+    try {
+      await engine.auth.trashDriveFile(auth, docId);
+      docTrashed = true;
+    } catch (e) {
+      console.log("[notes] couldn't move the Doc to the bin:", e.message);
+    }
+  }
+  return { docTrashed, hadDoc: Boolean(docId) };
+});
+handle("setTaskDone", async ({ key, done } = {}) => {
+  key = String(key || "");
+  if (!/^[a-z0-9-]+#[a-z0-9]+$/.test(key)) throw new Error("Unknown task");
+  const all = { ...(prefs().tasksDone || {}) };
+  if (done) all[key] = new Date().toISOString();
+  else delete all[key];
+  engine.settings.setPrefs({ tasksDone: all });
+  return true;
+});
+handle("note", async (id) => engine.notes.readNote(String(id || ""), liveTitle()));
+handle("live", async () => {
+  const s = watcher?.status();
+  return s?.busy ? engine.notes.liveCall(s.currentTitle) : null;
+});
 
 handle("setCall", async ({ eventId, key, value }) => {
   if (typeof eventId !== "string" || !["share", "join"].includes(key) || typeof value !== "boolean") throw new Error("Bad switch");
@@ -395,8 +504,25 @@ handle("setPref", async ({ key, value }) => {
     runInvites();
     return true;
   }
-  if (!["autoInvite", "startWithWindows", "keepAwake"].includes(key)) throw new Error("Unknown setting");
+  if (key === "taskAgeDays") {
+    const days = Number(value);
+    if (![0, 30, 90, 365].includes(days)) throw new Error("Unknown choice");
+    engine.settings.setPrefs({ taskAgeDays: days });
+    return true;
+  }
+  if (key === "firstName") {
+    engine.settings.setPrefs({ firstName: cleanName(value) });
+    return true;
+  }
+  if (key === "theme") {
+    if (!["light", "dark", "system"].includes(value)) throw new Error("Unknown theme");
+    engine.settings.setPrefs({ theme: value });
+    nativeTheme.themeSource = value;
+    return true;
+  }
+  if (!["autoInvite", "startWithWindows", "keepAwake", "announceInChat", "notify"].includes(key)) throw new Error("Unknown setting");
   engine.settings.setPrefs({ [key]: Boolean(value) });
+  if (key === "announceInChat") config.announceInChat = Boolean(value);
   if (key === "startWithWindows") applyStartWithWindows(Boolean(value));
   return true;
 });
@@ -472,12 +598,14 @@ handle("setPaused", async (value) => {
 handle("signOut", async () => {
   stopBot();
   await engine.auth.signOut();
-  engine.settings.setPrefs({ account: undefined, setupDone: false });
+  engine.settings.setPrefs({ account: undefined, firstName: undefined, setupDone: false });
   auth = null;
   config.ownerEmail = "";
   updateTray();
   return true;
 });
+
+handle("openHelp", async () => shell.openExternal("https://github.com/preciousobo070-glitch/minitely/issues"));
 
 handle("openDoc", async (url) => {
   if (!/^https:\/\/docs\.google\.com\//.test(url)) throw new Error("Not a Google Docs link");
@@ -502,6 +630,9 @@ Object.assign(engine, {
   calendar: await import("../engine/calendar.js"),
   settings: await import("../engine/settings.js"),
   dashboard: await import("../engine/dashboard.js"),
+  notes: await import("../engine/notes.js"),
+  ask: await import("../engine/ask.js"),
+  events: await import("../engine/events.js"),
   watcher: await import("../engine/watcher.js"),
   whisper: await import("../engine/whisper.js"),
   summarize: await import("../engine/summarize.js"),
@@ -509,9 +640,11 @@ Object.assign(engine, {
   claudeCli: await import("../engine/claude-cli.js"),
 });
 config = engine.config.config;
+nativeTheme.themeSource = prefs().theme || "system";
 configureEngineAuth();
 loadClaudeKey();
 app.setAppUserModelId("com.minitely.app");
+listenForMoments();
 tray = new Tray(nativeImage.createFromPath(TRAY_ICON));
 tray.on("click", showWindow);
 // Keep the Windows start-up entry in step with the setting (it may point at an old location).

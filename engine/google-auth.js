@@ -155,6 +155,19 @@ export async function getAccountEmail(auth) {
   return (res.data.id || "").toLowerCase();
 }
 
+/** The account's display name, e.g. "Precious Obo". Uses the Drive access Minitely already has. */
+export async function getDisplayName(auth) {
+  const drive = google.drive({ version: "v3", auth });
+  const res = await drive.about.get({ fields: "user(displayName)" });
+  return (res.data.user?.displayName || "").trim();
+}
+
+/** Move a Doc Minitely made to the Drive bin (the owner can restore it there for 30 days). */
+export async function trashDriveFile(auth, fileId) {
+  const drive = google.drive({ version: "v3", auth });
+  await drive.files.update({ fileId, requestBody: { trashed: true } });
+}
+
 /** Revoke the app's access at Google and forget the token. */
 export async function signOut() {
   const saved = tokenStore.read();

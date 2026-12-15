@@ -1,7 +1,7 @@
 {
   "name": "minitely",
   "productName": "Minitely",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Meeting minutes, mini effort. Joins your Google Meet calls and sends everyone the notes.",

@@ -15,7 +15,7 @@
     <h1>Minitely</h1>
     <p class="tagline">Meeting minutes, mini effort.</p>
     <p class="lead">Minitely joins your Google Meet calls and, when they end, sends everyone a Google Doc with the summary, action points and full transcript.</p>
-    <button id="btn-signin" class="btn primary big">Sign in with Google</button>
+    <button id="btn-signin" class="btn primary big gbtn"><svg class="g" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#fff"/><path d="M17.6 12.2c0-.4 0-.8-.1-1.2H12v2.3h3.2a2.7 2.7 0 0 1-1.2 1.8v1.5h1.9c1.1-1 1.7-2.5 1.7-4.4Z" fill="#4285F4"/><path d="M12 18c1.6 0 2.9-.5 3.9-1.4L14 15.1c-.5.4-1.2.6-2 .6-1.5 0-2.8-1-3.3-2.4h-2v1.5A6 6 0 0 0 12 18Z" fill="#34A853"/><path d="M8.7 13.3a3.6 3.6 0 0 1 0-2.3V9.5h-2a6 6 0 0 0 0 5.3l2-1.5Z" fill="#FBBC05"/><path d="M12 8.4c.9 0 1.6.3 2.2.9l1.7-1.7A6 6 0 0 0 6.6 9.5l2 1.5C9.2 9.5 10.5 8.4 12 8.4Z" fill="#EA4335"/></svg>Sign in with Google</button>
     <p class="fine">Minitely asks to see your calendar, create its own Docs in your Drive and send email from your Gmail. It never reads your inbox.</p>
     <p class="err" id="welcome-err" role="alert"></p>
   </div>
@@ -27,6 +27,11 @@
     <div class="spinner" aria-hidden="true"></div>
     <h2>Finish signing in in your browser</h2>
     <p class="lead">Pick your Google account, tick all three boxes and click Continue. Then come back here.</p>
+    <ul class="checks card">
+      <li>See your calendar (read only)</li>
+      <li>Create its own Docs in your Drive</li>
+      <li>Send email from your Gmail</li>
+    </ul>
     <p class="fine">If Google says "Google hasn't verified this app", click <b>Advanced</b>, then <b>Go to Minitely</b>.</p>
     <button id="btn-cancel-signin" class="btn">Cancel</button>
   </div>
@@ -65,79 +70,292 @@
   </form>
 </section>
 
-<!-- 3. Home -->
-<section id="v-home" class="view" hidden>
-  <header class="top">
-    <div class="brand"><img src="../../assets/icon-32.png" alt=""><b>Minitely</b></div>
-    <div class="status" id="status"></div>
-    <button class="btn ghost" id="btn-settings" aria-expanded="false">Settings</button>
-  </header>
+<!-- 3. The app, with its side menu -->
+<section id="v-app" class="view app" hidden>
+  <aside class="side">
+    <div class="brand"><img src="../../assets/icon-256.png" alt=""><div><b>Minitely</b><small>Meeting minutes, mini effort.</small></div></div>
+    <nav aria-label="Minitely">
+      <button class="nav" data-page="home">Home</button>
+      <button class="nav" data-page="ask">Ask</button>
+      <button class="nav" data-page="calls">Calls</button>
+      <button class="nav" data-page="join">Send the bot</button>
+      <button class="nav" data-page="live">In a call<span class="pill live" id="nav-live" hidden>Live</span></button>
+      <button class="nav" data-page="notes">Notes</button>
+      <button class="nav" data-page="tasks">Tasks<span class="pill" id="nav-tasks" hidden></span></button>
+      <button class="nav" data-page="settings">Settings</button>
+    </nav>
+    <div class="about">
+      <b>Free and open source</b>
+      <span id="about-version"></span>
+      <button class="link small" id="btn-help">Get help or report a problem</button>
+    </div>
+  </aside>
 
-  <main class="wrap">
-    <div class="card notice" id="update-banner" hidden>
-      <div class="row"><div class="info"><div class="title" id="update-title">Update ready</div>
-        <div class="meta">Minitely restarts in a few seconds. Your settings stay. It also installs by itself overnight.</div></div>
-        <button class="btn primary" id="btn-update">Restart now</button></div>
+  <div class="main">
+    <header class="top">
+      <div class="status" id="status" role="status"></div>
+    </header>
+    <div class="banners">
+      <div class="card notice" id="update-banner" hidden>
+        <div class="row"><div class="info"><div class="title" id="update-title">Update ready</div>
+          <div class="meta">Minitely restarts in a few seconds. Your settings stay. It also installs by itself overnight.</div></div>
+          <button class="btn primary" id="btn-update">Restart now</button></div>
+      </div>
+      <div class="card notice" id="key-banner" hidden>
+        <div class="row"><div class="info"><div class="title">Add your Claude API key for summaries</div>
+          <div class="meta">Without it, your notes have the full transcript but no summary or action points.</div></div>
+          <button class="btn primary" id="btn-add-key">Add key</button></div>
+      </div>
+      <p class="msg" id="home-err" role="alert"></p>
     </div>
 
-    <div class="card notice" id="key-banner" hidden>
-      <div class="row"><div class="info"><div class="title">Add your Claude API key for summaries</div>
-        <div class="meta">Without it, your notes have the full transcript but no summary or action points.</div></div>
-        <button class="btn primary" id="btn-add-key">Add key</button></div>
-    </div>
+    <!-- Home -->
+    <main class="page" id="p-home" hidden>
+      <header class="hello">
+        <h1 class="page-title" id="hello">Welcome back</h1>
+        <p class="meta" id="hello-sub"></p>
+      </header>
 
-    <div class="card" id="settings" hidden>
-      <div class="row"><div class="info"><div class="title">Account</div><div class="meta" id="set-account"></div></div>
-        <button class="btn" id="btn-signout">Sign out</button></div>
-      <div class="row wrap-row" id="key-row"><div class="info"><div class="title">Claude API key</div>
-        <div class="meta" id="key-meta"></div></div>
-        <form class="keyform" id="key-form">
-          <label class="sr" for="key-input">Claude API key</label>
-          <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
-          <button class="btn primary" type="submit" id="key-save">Save</button>
-          <button class="btn" type="button" id="key-remove" hidden>Remove</button>
-        </form></div>
-      <div class="row wrap-row" id="botname-row"><div class="info"><div class="title">Bot's name in calls</div>
-        <div class="meta">What people see when the bot asks to join. You click Admit once per call.</div></div>
-        <form class="keyform" id="botname-form">
-          <label class="sr" for="botname-input">Bot's name in calls</label>
-          <input id="botname-input" maxlength="40" autocomplete="off">
-          <button class="btn" type="submit">Save</button>
-        </form></div>
-      <div class="row"><div class="info"><div class="title">Bot's own Google account <span class="muted">(optional)</span></div>
-        <div class="meta" id="botacct-meta"></div></div>
-        <button class="btn" id="btn-botacct"></button></div>
-      <div class="row"><div class="info"><div class="title">Add the bot to my Meet invites</div><div class="meta" id="invite-meta">So nobody has to click Admit on calls you host.</div></div>
-        <div class="sw"><button class="toggle" id="set-invite" role="switch" aria-checked="false" aria-label="Add the bot to my Meet invites"></button></div></div>
-      <div class="row"><div class="info"><div class="title">Start with Windows</div><div class="meta">Minitely can only join calls while it's running.</div></div>
-        <div class="sw"><button class="toggle" id="set-boot" role="switch" aria-checked="false" aria-label="Start with Windows"></button></div></div>
-      <div class="row"><div class="info"><div class="title">Keep this PC awake during calls</div><div class="meta">Stops sleep mode cutting a recording short.</div></div>
-        <div class="sw"><button class="toggle" id="set-awake" role="switch" aria-checked="false" aria-label="Keep this PC awake during calls"></button></div></div>
-      <div class="row"><div class="info"><div class="title">Transcript accuracy</div><div class="meta" id="set-whisper-meta"></div></div>
-        <div class="seg" role="radiogroup" aria-label="Transcript accuracy" id="set-whisper">
-          <button role="radio" data-v="auto">Auto</button><button role="radio" data-v="fast">Fast</button><button role="radio" data-v="balanced">Balanced</button><button role="radio" data-v="accurate">Accurate</button>
-        </div></div>
-    </div>
+      <form class="askbar" id="home-ask" role="search">
+        <label class="sr" for="home-ask-input">Ask about your meetings</label>
+        <span class="askbar-ic" aria-hidden="true"></span>
+        <input id="home-ask-input" autocomplete="off" placeholder="Ask your meetings anything, like &quot;What did we decide last week?&quot;">
+        <button class="btn primary" type="submit">Ask</button>
+      </form>
 
-    <div class="card">
-      <div class="row"><div class="info"><div class="title">Bot joins my calls</div>
-        <div class="meta">Turn off to pause Minitely for every call. Each call's own switch still applies when it's on.</div></div>
-        <div class="sw"><button class="toggle" id="bot-on" role="switch" aria-checked="false" aria-label="Bot joins my calls"></button></div></div>
-    </div>
+      <section class="nextcard card" id="next-card" aria-labelledby="next-title">
+        <div class="next-text">
+          <span class="eyebrow" id="next-eyebrow">Next call</span>
+          <h2 class="next-title" id="next-title">Loading your calendar…</h2>
+          <p class="meta" id="next-meta"></p>
+        </div>
+        <div class="next-side">
+          <div class="countdown" id="next-count"></div>
+          <div class="next-actions" id="next-actions"></div>
+        </div>
+      </section>
 
-    <div class="card" id="def-card">
-      <div class="row"><div class="info"><div class="title">Send notes to guests by default</div>
-        <div class="meta">For any call you haven't switched yourself. Off means only you get the notes.</div></div>
-        <div class="sw"><button class="toggle" id="def" role="switch" aria-checked="false" aria-label="Send notes to guests by default"></button></div></div>
-    </div>
+      <div class="tiles">
+        <div class="card tile"><span class="tile-label">Calls this week</span><b class="tile-num" id="st-calls">–</b><button class="link small" data-goto="calls">See calls</button></div>
+        <div class="card tile"><span class="tile-label">Open tasks</span><b class="tile-num" id="st-tasks">–</b><button class="link small" data-goto="tasks">See tasks</button></div>
+        <div class="card tile"><span class="tile-label">Notes sent</span><b class="tile-num" id="st-notes">–</b><button class="link small" data-goto="notes">Open notes</button></div>
+        <div class="card tile"><span class="tile-label">Bot joins my calls</span>
+          <div class="tile-row"><b class="tile-num small-num" id="st-bot">On</b><button class="toggle" id="bot-on" role="switch" aria-checked="false" aria-label="Bot joins my calls"></button></div>
+          <span class="meta">Turn off to pause every call.</span></div>
+      </div>
 
-    <h2>Upcoming Meet calls <span class="muted">(next 7 days)</span></h2>
-    <div class="card" id="calls"><div class="empty">Loading your calendar…</div></div>
-    <p class="err" id="home-err" role="alert"></p>
+      <h2>Quick actions</h2>
+      <div class="actions">
+        <button class="card action" data-goto="join"><span class="action-ic ic-join" aria-hidden="true"></span><b>Send the bot into a call</b><span class="meta">Paste a Meet link, it joins now</span></button>
+        <button class="card action" data-goto="calls"><span class="action-ic ic-calls" aria-hidden="true"></span><b>Upcoming calls</b><span class="meta">Choose which calls it joins</span></button>
+        <button class="card action" data-goto="notes"><span class="action-ic ic-notes" aria-hidden="true"></span><b>Your notes</b><span class="meta">Summaries, action points, transcripts</span></button>
+      </div>
 
-    <h2>Recent notes</h2>
-    <div class="card" id="recent"><div class="empty">Loading…</div></div>
-  </main>
+      <h2>Latest notes <button class="link small right" data-goto="notes">See all</button></h2>
+      <div class="card" id="recent"><div class="empty">Loading…</div></div>
+    </main>
+
+    <!-- Calls -->
+    <main class="page" id="p-calls" hidden>
+      <h1 class="page-title">Upcoming calls</h1>
+      <p class="meta page-sub">Google Meet calls on your calendar in the next 7 days. Switch off any call you don't want the bot in.</p>
+      <div class="card">
+        <div class="row" id="def-card"><div class="info"><div class="title">Send notes to guests by default</div>
+          <div class="meta">For any call you haven't switched yourself. Off means only you get the notes.</div></div>
+          <div class="sw"><button class="toggle" id="def" role="switch" aria-checked="false" aria-label="Send notes to guests by default"></button></div></div>
+      </div>
+      <h2>Next 7 days</h2>
+      <div class="card" id="calls"><div class="empty">Loading your calendar…</div></div>
+    </main>
+
+    <!-- Send the bot -->
+    <main class="page narrow" id="p-join" hidden>
+      <h1 class="page-title">Send the bot into a call</h1>
+      <p class="meta page-sub">For a call that isn't on your calendar, or to send the bot back in after it left. It joins straight away.</p>
+      <form class="card join-big join-form" id="join-form">
+        <label class="title" for="join-input">Google Meet link</label>
+        <div class="keyform">
+          <input class="text" id="join-input" placeholder="meet.google.com/abc-defg-hij" autocomplete="off">
+          <button class="btn primary" id="join-btn" type="submit">Join now</button>
+        </div>
+        <ul class="checks plain">
+          <li>Calls on your calendar: their guests get the notes, as usual.</li>
+          <li>Any other call: only you get the notes.</li>
+          <li>If Meet asks, click Admit for the bot.</li>
+        </ul>
+      </form>
+      <h2>Happening now on your calendar</h2>
+      <div class="card" id="join-live"><div class="empty">Loading…</div></div>
+    </main>
+
+    <!-- Ask your meetings -->
+    <main class="page narrow" id="p-ask" hidden>
+      <h1 class="page-title">Ask your meetings</h1>
+      <p class="meta page-sub">Ask anything about your past calls. Claude answers from your notes and shows which call it came from.</p>
+      <form class="card join-big" id="ask-form">
+        <label class="title" for="ask-input">Your question</label>
+        <div class="keyform">
+          <input class="text" id="ask-input" autocomplete="off" maxlength="500" placeholder="What did we decide about the launch date?">
+          <button class="btn primary" id="ask-btn" type="submit">Ask</button>
+        </div>
+        <div class="chips" aria-label="Try asking">
+          <button type="button" class="chip" data-q="What did I agree to do this week?">What did I agree to do this week?</button>
+          <button type="button" class="chip" data-q="Summarise my last call in two sentences.">Summarise my last call</button>
+          <button type="button" class="chip" data-q="Which decisions are still open?">Which decisions are still open?</button>
+        </div>
+      </form>
+      <div id="ask-thread" class="thread" aria-live="polite"></div>
+    </main>
+
+    <!-- Tasks -->
+    <main class="page narrow" id="p-tasks" hidden>
+      <h1 class="page-title">Tasks</h1>
+      <p class="meta page-sub">Every action point from every call, in one place. Tick them off as they're done.</p>
+      <div class="task-bar">
+        <div class="seg" role="radiogroup" aria-label="Show" id="task-filter">
+          <button role="radio" data-v="open" aria-checked="true">Open</button><button role="radio" data-v="mine">Mine</button><button role="radio" data-v="done">Done</button><button role="radio" data-v="all">All</button>
+        </div>
+        <span class="task-right"><span class="meta" id="task-count"></span><button class="btn small-btn" id="btn-clear-done" hidden>Clear done</button></span>
+      </div>
+      <div class="card" id="task-list"><div class="empty">Loading…</div></div>
+      <p class="meta fine-print"><span id="task-age-note"></span> Change this in <button class="link small" data-goto="settings">Settings</button>. Removing a task only hides it here; the call's notes keep it.</p>
+    </main>
+
+    <!-- In a call -->
+    <main class="page" id="p-live" hidden>
+      <h1 class="page-title">In a call</h1>
+      <div id="live-empty" class="card empty-state">
+        <div class="big-dot" aria-hidden="true"></div>
+        <h3>The bot isn't in a call right now</h3>
+        <p class="meta" id="live-next"></p>
+        <form class="keyform center-form join-form" id="join-form-live">
+          <label class="sr" for="join-input-live">Google Meet link</label>
+          <input class="text" id="join-input-live" placeholder="Paste a Meet link: meet.google.com/abc-defg-hij" autocomplete="off">
+          <button class="btn primary" type="submit">Send the bot in</button>
+        </form>
+      </div>
+      <div id="live-on" class="split" hidden>
+        <div class="col">
+          <div class="card pad head-card">
+            <div class="info"><div class="h" id="live-title"></div><div class="meta" id="live-meta"></div></div>
+          </div>
+          <h2>Live transcript <span class="muted" id="live-count"></span></h2>
+          <div class="card transcript" id="live-transcript" aria-live="polite"></div>
+        </div>
+        <div class="aside-col">
+          <div class="card pad">
+            <div class="title">What Minitely is doing</div>
+            <ul class="checks plain" id="live-doing"></ul>
+          </div>
+          <div class="card pad warn-card"><b>Leaves by itself</b> a minute after everyone else has gone (5 minutes if that's before the scheduled end), or after a long silence. Your notes arrive a few minutes later.</div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Notes -->
+    <main class="page" id="p-notes" hidden>
+      <h1 class="page-title">Your notes</h1>
+      <div class="split">
+        <div class="list-col">
+          <h2>All notes</h2>
+          <div class="card" id="notes-list"><div class="empty">Loading…</div></div>
+        </div>
+        <div class="col" id="note-detail">
+          <div class="card empty-state"><h3>Pick a call</h3><p class="meta">Its summary, action points and transcript show here.</p></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Settings -->
+    <main class="page narrow" id="p-settings" hidden>
+      <h1 class="page-title">Settings</h1>
+      <div class="card">
+        <div class="row"><div class="info"><div class="title">Account</div><div class="meta" id="set-account"></div></div>
+          <button class="btn" id="btn-signout">Sign out</button></div>
+        <form class="row wrap-row" id="name-form"><div class="info"><div class="title"><label for="name-input">What should Minitely call you?</label></div>
+          <div class="meta">Used in greetings, like "Good evening, Precious". Taken from your Google account; change it any time.</div></div>
+          <div class="keyform"><input class="text" id="name-input" maxlength="30" autocomplete="given-name" placeholder="Your first name">
+          <button class="btn primary" type="submit">Save</button></div></form>
+      </div>
+
+      <h2>Summaries</h2>
+      <div class="card">
+        <div class="row wrap-row" id="key-row"><div class="info"><div class="title">Claude API key</div>
+          <div class="meta" id="key-meta"></div></div>
+          <form class="keyform" id="key-form">
+            <label class="sr" for="key-input">Claude API key</label>
+            <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <button class="btn primary" type="submit" id="key-save">Save</button>
+            <button class="btn" type="button" id="key-remove" hidden>Remove</button>
+          </form></div>
+      </div>
+
+      <h2>Appearance</h2>
+      <div class="card">
+        <div class="row wrap-row"><div class="info"><div class="title">Theme</div><div class="meta">Light, dark, or follow your Windows setting.</div></div>
+          <div class="seg" role="radiogroup" aria-label="Theme" id="set-theme">
+            <button role="radio" data-v="light">Light</button><button role="radio" data-v="dark">Dark</button><button role="radio" data-v="system">System</button>
+          </div></div>
+      </div>
+
+      <h2>Send the bot into a call now</h2>
+      <div class="card">
+        <form class="row wrap-row join-form" id="join-form-settings">
+          <div class="info"><div class="title">Paste a Google Meet link</div>
+            <div class="meta">The bot joins straight away: for a call that isn't on your calendar, or to send it back in after it left. Calls on your calendar also have a Join now button on Home while they're happening.</div></div>
+          <div class="keyform">
+            <label class="sr" for="join-input-settings">Google Meet link</label>
+            <input class="text" id="join-input-settings" placeholder="meet.google.com/abc-defg-hij" autocomplete="off">
+            <button class="btn primary" type="submit">Join now</button>
+          </div>
+        </form>
+      </div>
+
+      <h2>Tidying up</h2>
+      <div class="card">
+        <div class="row wrap-row"><div class="info"><div class="title">Hide tasks from older calls</div>
+          <div class="meta">Keeps the Tasks list short. Nothing is deleted; the call's notes keep every action point.</div></div>
+          <div class="seg" role="radiogroup" aria-label="Hide tasks from calls older than" id="set-task-age">
+            <button role="radio" data-v="30">30 days</button><button role="radio" data-v="90">90 days</button><button role="radio" data-v="365">1 year</button><button role="radio" data-v="0">Never</button>
+          </div></div>
+        <div class="row"><div class="info"><div class="title">Delete notes you don't need</div>
+          <div class="meta">Open a note in Notes and click <b>Delete this note</b>. It removes the note and recording from this PC, and can move the Google Doc to your Drive bin.</div></div>
+          <button class="btn" data-goto="notes">Go to Notes</button></div>
+      </div>
+
+      <h2>The bot</h2>
+      <div class="card">
+        <div class="row wrap-row" id="botname-row"><div class="info"><div class="title">Bot's name in calls</div>
+          <div class="meta">What people see when the bot asks to join. You click Admit once per call.</div></div>
+          <form class="keyform" id="botname-form">
+            <label class="sr" for="botname-input">Bot's name in calls</label>
+            <input id="botname-input" maxlength="40" autocomplete="off">
+            <button class="btn" type="submit">Save</button>
+          </form></div>
+        <div class="row"><div class="info"><div class="title">Bot's own Google account <span class="muted">(optional)</span></div>
+          <div class="meta" id="botacct-meta"></div></div>
+          <button class="btn" id="btn-botacct"></button></div>
+        <div class="row"><div class="info"><div class="title">Add the bot to my Meet invites</div><div class="meta" id="invite-meta">So nobody has to click Admit on calls you host.</div></div>
+          <div class="sw"><button class="toggle" id="set-invite" role="switch" aria-checked="false" aria-label="Add the bot to my Meet invites"></button></div></div>
+        <div class="row"><div class="info"><div class="title">Announce in the meeting chat</div><div class="meta">Tells everyone notes are being taken. Recommended, and expected by Google Meet's users.</div></div>
+          <div class="sw"><button class="toggle" id="set-chat" role="switch" aria-checked="false" aria-label="Announce in the meeting chat"></button></div></div>
+        <div class="row"><div class="info"><div class="title">Desktop notifications</div><div class="meta">When the bot is waiting to be let in, joins a call, or sends the notes.</div></div>
+          <div class="sw"><button class="toggle" id="set-notify" role="switch" aria-checked="false" aria-label="Desktop notifications"></button></div></div>
+      </div>
+
+      <h2>This PC</h2>
+      <div class="card">
+        <div class="row"><div class="info"><div class="title">Start with Windows</div><div class="meta">Minitely can only join calls while it's running.</div></div>
+          <div class="sw"><button class="toggle" id="set-boot" role="switch" aria-checked="false" aria-label="Start with Windows"></button></div></div>
+        <div class="row"><div class="info"><div class="title">Keep this PC awake during calls</div><div class="meta">Stops sleep mode cutting a recording short.</div></div>
+          <div class="sw"><button class="toggle" id="set-awake" role="switch" aria-checked="false" aria-label="Keep this PC awake during calls"></button></div></div>
+        <div class="row wrap-row"><div class="info"><div class="title">Transcript accuracy</div><div class="meta" id="set-whisper-meta"></div></div>
+          <div class="seg" role="radiogroup" aria-label="Transcript accuracy" id="set-whisper">
+            <button role="radio" data-v="auto">Auto</button><button role="radio" data-v="fast">Fast</button><button role="radio" data-v="balanced">Balanced</button><button role="radio" data-v="accurate">Accurate</button>
+          </div></div>
+      </div>
+    </main>
+  </div>
 </section>
 
 <script src="app.js"></script>

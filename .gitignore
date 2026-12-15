@@ -5,3 +5,4 @@ config/credentials.json
 .env
 .userdata/
 PLAN.md
+verification/

@@ -9,13 +9,17 @@ import { summarize } from "./summarize.js";
 import { deliver, updateDoc, notifyOwner } from "./deliver.js";
 import { getAuthClient } from "./google-auth.js";
 import { transcribeCall, whisperReady } from "./transcribe.js";
+import { events } from "./events.js";
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "call";
 
-export function meetingFilePath(meeting) {
+export function meetingFilePath(meeting, { fresh = false } = {}) {
   fs.mkdirSync(MEETINGS_DIR, { recursive: true });
   const stamp = new Date(meeting.start || Date.now()).toISOString().slice(0, 16).replace(/[:T]/g, "-");
-  return path.join(MEETINGS_DIR, `${stamp}-${slug(meeting.title)}.json`);
+  const base = path.join(MEETINGS_DIR, `${stamp}-${slug(meeting.title)}`);
+  let file = `${base}.json`;
+  for (let n = 2; fresh && fs.existsSync(file); n++) file = `${base}-part${n}.json`;
+  return file;
 }
 
 const save = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2));
@@ -36,6 +40,7 @@ export async function processSaved(file) {
   data.delivered.at = new Date().toISOString();
   save(file, data);
   console.log(`[pipeline] done: ${data.delivered.docUrl}`);
+  events.emit("sent", { title: data.meeting.title, docUrl: data.delivered.docUrl, people: (data.delivered.recipients || []).length, file });
   return data;
 }
 
@@ -94,7 +99,7 @@ export async function improveWithWhisper(file) {
 
 /** Join, record, deliver quick notes, then improve with Whisper in the background. */
 export async function runMeeting(meeting) {
-  const file = meetingFilePath(meeting);
+  const file = meetingFilePath(meeting, { fresh: true });
   const data = { meeting, recording: null, notes: null, delivered: null };
   save(file, data);
   console.log(`[pipeline] "${meeting.title}" -> ${file}`);
