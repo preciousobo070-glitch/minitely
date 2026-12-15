@@ -1,0 +1,112 @@
+// Turns the raw transcript into a summary + action points with Claude.
+import Anthropic from "@anthropic-ai/sdk";
+import { config } from "./config.js";
+import { askClaudeCli, claudeCliAvailable } from "./claude-cli.js";
+
+export const looksLikeKey = (k) => /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(String(k || "").trim());
+/** Has the user added their Claude API key? */
+export const hasApiKey = () => looksLikeKey(config.anthropicKey);
+
+/** Check a key works before saving it (a free call: it only looks up the model). */
+export async function testKey(key) {
+  if (!looksLikeKey(key)) throw new Error("That doesn't look like a Claude API key (it starts with sk-ant-)");
+  try {
+    await new Anthropic({ apiKey: key.trim(), maxRetries: 1 }).models.retrieve(config.claudeModel);
+  } catch (e) {
+    if (e.status === 401) throw new Error("Claude didn't accept that key. Check you copied all of it.");
+    if (e.status === 403) throw new Error("That key isn't allowed to use Claude Haiku 5.5. Check the key's workspace.");
+    throw new Error(`Couldn't check the key: ${e.message}`);
+  }
+}
+
+export const NO_KEY_NOTES = {
+  summary: ["No summary yet: add your Claude API key in Minitely's Settings to get a summary and action points. The full transcript is below."],
+  action_points: [],
+  noKey: true,
+};
+
+const SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "action_points"],
+  properties: {
+    summary: {
+      type: "array",
+      description: "The summary as short paragraphs or bullet-style sentences, in order of importance.",
+      items: { type: "string" },
+    },
+    action_points: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["task", "owner", "due"],
+        properties: {
+          task: { type: "string", description: "What needs to be done, as a clear instruction." },
+          owner: { type: "string", description: "Who agreed to do it, by name as spoken in the call. Empty string if nobody was named." },
+          due: { type: "string", description: "Deadline if one was mentioned (e.g. 'Friday', '20 Dec'). Empty string otherwise." },
+        },
+      },
+    },
+  },
+};
+
+const SYSTEM = `You write meeting notes from call transcripts. The transcript comes from live captions, so expect misheard words and broken sentences; read through them for meaning and never quote obvious caption errors.
+
+Write the summary for someone who missed the call: what it was about, what was discussed, what was decided, and any open questions. Use 3-8 items, plain language, no filler. Use the speakers' names.
+
+Action points are only concrete next steps someone committed to or was asked to do. Don't invent owners or deadlines that weren't said. If there are none, return an empty list.`;
+
+export function transcriptAsText(entries) {
+  return entries.map((e) => `[${fmtOffset(e.at)}] ${e.speaker}: ${e.text}`).join("\n");
+}
+
+export function fmtOffset(ms) {
+  const s = Math.max(0, Math.round((ms || 0) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const two = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`;
+}
+
+export async function summarize({ title, entries }) {
+  if (!entries.length) {
+    return { summary: ["No speech was captured during this call."], action_points: [] };
+  }
+  const prompt = `Call title: ${title}\n\n<transcript>\n${transcriptAsText(entries)}\n</transcript>`;
+  if (!hasApiKey()) {
+    // No API key: use Claude Code on this PC if it's there (the user's Claude subscription).
+    if (claudeCliAvailable() && !process.env.MINITELY_NO_CLAUDE_CODE) {
+      try {
+        return await askClaudeCli({ system: SYSTEM, prompt, schema: SCHEMA });
+      } catch (e) {
+        console.log("[notes] Claude Code couldn't write the summary:", e.message);
+      }
+    }
+    // Neither: the Doc still goes out with the full transcript.
+    return NO_KEY_NOTES;
+  }
+  const client = new Anthropic({ apiKey: config.anthropicKey });
+  const stream = client.messages.stream({
+    model: config.claudeModel,
+    max_tokens: 64000,
+    thinking: { type: "adaptive" },
+    output_config: {
+      effort: "medium",
+      format: { type: "json_schema", schema: SCHEMA },
+    },
+    system: SYSTEM,
+    messages: [
+      {
+        role: "user",
+        content: prompt,
+      },
+    ],
+  });
+  const msg = await stream.finalMessage();
+  if (msg.stop_reason === "refusal") throw new Error("Claude declined to summarize this call");
+  if (msg.stop_reason === "max_tokens") throw new Error("Summary was cut off (max_tokens)");
+  const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  return JSON.parse(text);
+}

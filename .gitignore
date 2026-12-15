@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/
+config/credentials.json
+.env
+.userdata/
+PLAN.md

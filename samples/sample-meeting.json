@@ -1,0 +1,27 @@
+{
+  "meeting": {
+    "eventId": null,
+    "key": "sample",
+    "title": "Sample: Q1 content planning",
+    "start": "2026-12-15T10:00:00Z",
+    "end": "2026-12-15T10:30:00Z",
+    "meetUrl": "https://meet.google.com/abc-defg-hij",
+    "attendees": [],
+    "organizer": ""
+  },
+  "recording": {
+    "joinedAt": 0,
+    "leftAt": 0,
+    "endReason": "sample",
+    "entries": [
+      { "speaker": "Ada Okafor", "text": "Okay so the main thing today is the January content plan. We need three posts a week locked in before the holidays.", "at": 4000 },
+      { "speaker": "Dana Lee", "text": "I can draft the first two weeks of posts. Can I have until Friday?", "at": 15000 },
+      { "speaker": "Ada Okafor", "text": "Friday works. Also we need someone to brief the designer on the carousel templates.", "at": 24000 },
+      { "speaker": "Sam Ade", "text": "I'll do the designer brief, I'll send it over by Wednesday.", "at": 33000 },
+      { "speaker": "Dana Lee", "text": "One question, are we still doing the video series or is that paused?", "at": 45000 },
+      { "speaker": "Ada Okafor", "text": "Paused until February. Let's focus on carousels and text posts for now.", "at": 52000 }
+    ]
+  },
+  "notes": null,
+  "delivered": null
+}

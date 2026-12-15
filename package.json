@@ -1,0 +1,24 @@
+{
+  "name": "minitely",
+  "productName": "Minitely",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Meeting minutes, mini effort. Joins your Google Meet calls and sends everyone the notes.",
+  "main": "app/main.js",
+  "scripts": {
+    "start": "electron .",
+    "engine": "node --env-file=.env engine/index.js",
+    "test": "node test/offline-test.js",
+    "install-whisper": "node engine/install-whisper.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "googleapis": "^191.0.0",
+    "playwright-core": "^1.66.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,484 @@
+// Minitely desktop app: window, tray icon, Google sign-in, setup and the control screen.
+// The note-taking itself lives in ../engine (calendar watcher, Meet bot, Whisper, notes, delivery).
+import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage, powerSaveBlocker } from "electron";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(here, "..");
+const ICON = path.join(ROOT, "assets", "icon-256.png");
+const TRAY_ICON = path.join(ROOT, "assets", "icon-32.png");
+
+// During development keep the app's data inside the project folder.
+if (!app.isPackaged) app.setPath("userData", path.join(ROOT, ".userdata"));
+if (!app.requestSingleInstanceLock()) app.quit();
+
+// During development, settings like BOT_EMAIL can come from .env (never shipped).
+if (!app.isPackaged && fs.existsSync(path.join(ROOT, ".env"))) process.loadEnvFile(path.join(ROOT, ".env"));
+
+// The engine reads these when it loads, so set them before importing it.
+const DATA = path.join(app.getPath("userData"), "data");
+process.env.MINITELY_DATA_DIR = DATA;
+process.env.MINITELY_TOOLS_DIR = path.join(app.getPath("userData"), "tools");
+
+// Everything the app and bot print also goes to a log file, for when something goes wrong.
+fs.mkdirSync(DATA, { recursive: true });
+const LOG_FILE = path.join(DATA, "minitely.log");
+try {
+  if (fs.statSync(LOG_FILE).size > 5e6) fs.renameSync(LOG_FILE, LOG_FILE + ".old");
+} catch {}
+for (const level of ["log", "warn", "error"]) {
+  const original = console[level].bind(console);
+  console[level] = (...a) => {
+    original(...a);
+    const line = a.map((x) => (x instanceof Error ? x.stack : typeof x === "string" ? x : JSON.stringify(x))).join(" ");
+    fs.appendFile(LOG_FILE, `${new Date().toISOString()} ${line}\n`, () => {});
+  };
+}
+process.env.MINITELY_CREDENTIALS = app.isPackaged
+  ? path.join(process.resourcesPath, "credentials.json")
+  : path.join(ROOT, "config", "credentials.json");
+
+// Loaded in init() once Electron is ready (a top-level await here stalls Electron's startup).
+const engine = {};
+let config;
+
+// Google tokens are encrypted with Windows' own protection for this user account.
+const TOKEN_FILE = path.join(DATA, "google-token.bin");
+const configureEngineAuth = () => engine.auth.configureAuth({
+  openUrl: (url) => shell.openExternal(url),
+  store: {
+    read() {
+      if (!fs.existsSync(TOKEN_FILE)) return null;
+      const buf = fs.readFileSync(TOKEN_FILE);
+      const text = safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(buf) : buf.toString("utf8");
+      return JSON.parse(text);
+    },
+    write(tokens) {
+      fs.mkdirSync(DATA, { recursive: true });
+      const text = JSON.stringify(tokens);
+      fs.writeFileSync(TOKEN_FILE, safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text) : text);
+    },
+    clear: () => fs.rmSync(TOKEN_FILE, { force: true }),
+  },
+});
+
+// The user's Claude API key, encrypted the same way as the Google sign-in.
+const KEY_FILE = path.join(DATA, "claude-key.bin");
+const secret = {
+  read(file) {
+    if (!fs.existsSync(file)) return "";
+    const buf = fs.readFileSync(file);
+    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(buf) : buf.toString("utf8");
+  },
+  write(file, text) {
+    fs.mkdirSync(DATA, { recursive: true });
+    fs.writeFileSync(file, safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text) : text);
+  },
+};
+function loadClaudeKey() {
+  let key = secret.read(KEY_FILE);
+  // Development: a key in .env is moved into the encrypted store once.
+  if (!key && engine.summarize.looksLikeKey(process.env.ANTHROPIC_API_KEY)) {
+    key = process.env.ANTHROPIC_API_KEY.trim();
+    secret.write(KEY_FILE, key);
+  }
+  // A placeholder or broken value is ignored (and dropped) rather than used.
+  if (key && !engine.summarize.looksLikeKey(key)) {
+    fs.rmSync(KEY_FILE, { force: true });
+    key = "";
+  }
+  config.anthropicKey = key;
+}
+
+let win = null;
+let tray = null;
+let quitting = false;
+let watcher = null;
+let auth = null;
+
+function prefs() {
+  return engine.settings.loadSettings();
+}
+
+/** Load the signed-in account into the engine and start the bot. */
+async function activate() {
+  if (!engine.auth.isSignedIn()) return false;
+  auth = engine.auth.getAuthClient();
+  const p = prefs();
+  if (!p.account) engine.settings.setPrefs({ account: await engine.auth.getAccountEmail(auth) });
+  config.ownerEmail = prefs().account;
+  config.botEmail = (prefs().botEmail || "").toLowerCase();
+  config.botName = prefs().botName || "Minitely";
+  startBot();
+  return true;
+}
+
+let awakeBlocker = null;
+
+/** Called whenever the bot starts or ends a call. */
+function botChanged() {
+  const busy = Boolean(watcher?.status().busy);
+  // Keep the PC from sleeping while the bot is in a call (sleep would cut the recording short).
+  if (busy && awakeBlocker === null && (prefs().keepAwake ?? true)) awakeBlocker = powerSaveBlocker.start("prevent-app-suspension");
+  if (!busy && awakeBlocker !== null) {
+    powerSaveBlocker.stop(awakeBlocker);
+    awakeBlocker = null;
+  }
+  updateTray();
+  win?.webContents.send("minitely:changed");
+}
+
+function startBot() {
+  const p = prefs();
+  if (watcher || !auth || !p.setupDone || p.paused) return;
+  watcher = engine.watcher.startWatcher({ auth, onChange: botChanged });
+  botChanged();
+  // Fetch Whisper now (in the background) so the first call doesn't have to wait for it.
+  if (!process.env.MINITELY_NO_WHISPER) {
+    engine.whisper.ensureWhisper().catch((e) => console.log("[whisper] download failed, will retry after the next call:", e.message));
+  }
+}
+
+function stopBot() {
+  watcher?.stop();
+  watcher = null;
+  botChanged();
+}
+
+/** Put the bot's account on upcoming calls you host (when that's switched on). */
+async function runInvites() {
+  const p = prefs();
+  if (!auth || !p.autoInvite || !p.botEmail || p.paused) return;
+  if (!engine.auth.hasScope(engine.auth.INVITE_SCOPE)) return;
+  try {
+    await engine.invite.inviteBot(auth, p.botEmail);
+  } catch (e) {
+    console.log("[invite] failed:", e.message);
+  }
+}
+
+function setPaused(paused) {
+  engine.settings.setPrefs({ paused });
+  if (paused) stopBot();
+  else startBot();
+  updateTray();
+}
+
+function applyStartWithWindows(on) {
+  // Starts hidden in the tray. During development Windows runs Electron with this project folder.
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, args: ["--hidden"] });
+  else app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: [ROOT, "--hidden"] });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 980,
+    height: 760,
+    minWidth: 720,
+    minHeight: 560,
+    title: "Minitely",
+    icon: ICON,
+    backgroundColor: "#f6f7f9",
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(here, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  win.loadFile(path.join(here, "ui", "index.html"));
+  win.once("ready-to-show", () => {
+    if (!process.argv.includes("--hidden")) win.show();
+  });
+  // Closing the window keeps Minitely running by the clock, so it can still join calls.
+  win.on("close", (e) => {
+    if (!quitting) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+  // Links (Docs, Google pages) open in the normal browser, never inside the app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  // If the screen ever crashes or fails to load, log why and load it again instead of staying blank.
+  win.webContents.on("render-process-gone", (_e, d) => {
+    console.log("[minitely] screen crashed:", d.reason);
+    if (!quitting) setTimeout(() => win?.loadFile(path.join(here, "ui", "index.html")), 500);
+  });
+  win.webContents.on("did-fail-load", (_e, code, desc) => console.log("[minitely] screen failed to load:", code, desc));
+  win.webContents.on("console-message", (e) => {
+    if (e.level === "error") console.log("[minitely] screen error:", e.message);
+  });
+}
+
+function showWindow() {
+  if (!win) createWindow();
+  win.show();
+  win.focus();
+}
+
+function updateTray() {
+  const s = watcher?.status() || {};
+  const paused = Boolean(auth && prefs().paused);
+  const status = !auth ? "Not signed in" : s.busy ? `In a call: ${s.currentTitle}` : watcher ? "Watching your calendar" : "Bot paused";
+  tray.setToolTip(`Minitely: ${status}`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open Minitely", click: showWindow },
+      { label: status, enabled: false },
+      ...(auth && prefs().setupDone ? [{ label: paused ? "Resume the bot" : "Pause the bot", click: () => setPaused(!paused) }] : []),
+      { type: "separator" },
+      {
+        label: "Quit Minitely",
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ])
+  );
+}
+
+// ---- What the screens can ask for ----
+const handle = (name, fn) =>
+  ipcMain.handle(`minitely:${name}`, async (_e, arg) => {
+    try {
+      return { ok: true, data: await fn(arg) };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+handle("state", async () => {
+  const p = prefs();
+  return {
+    signedIn: Boolean(auth),
+    account: p.account || null,
+    setupDone: Boolean(p.setupDone),
+    defaultShare: p.defaultShare,
+    autoInvite: Boolean(p.autoInvite && p.botEmail && engine.auth.hasScope(engine.auth.INVITE_SCOPE)),
+    startWithWindows: p.startWithWindows ?? true,
+    keepAwake: p.keepAwake ?? true,
+    paused: Boolean(p.paused),
+    bot: watcher ? { running: true, ...watcher.status() } : { running: false },
+    whisper: engine.whisper.whisperStatus(),
+    botName: p.botName || "Minitely",
+    botAccount: p.botEmail || null,
+    claudeKey: config.anthropicKey
+      ? { set: true, hint: "…" + config.anthropicKey.slice(-4) }
+      : { set: false, claudeCode: engine.claudeCli.claudeCliAvailable() },
+  };
+});
+
+handle("signIn", async () => {
+  await engine.auth.interactiveLogin();
+  engine.settings.setPrefs({ account: undefined });
+  await activate();
+  updateTray();
+  showWindow();
+  return { account: prefs().account };
+});
+
+handle("cancelSignIn", async () => engine.auth.cancelLogin());
+
+handle("saveSetup", async ({ share, botName, startWithWindows }) => {
+  const name = String(botName || "").replace(/\s+/g, " ").trim().slice(0, 40) || "Minitely";
+  config.botName = name;
+  engine.settings.setPrefs({
+    defaultShare: Boolean(share),
+    botName: name,
+    startWithWindows: Boolean(startWithWindows),
+    setupDone: true,
+  });
+  applyStartWithWindows(Boolean(startWithWindows));
+  startBot();
+  updateTray();
+  return true;
+});
+
+handle("calls", async (fresh) => {
+  if (!auth) throw new Error("Not signed in");
+  const s = prefs();
+  const list = await engine.calendar.upcomingMeetings(auth);
+  return list.map((m) => ({
+    eventId: m.eventId,
+    title: m.title,
+    start: m.start,
+    guests: m.attendees.length,
+    declined: m.declined,
+    taggedPrivate: m.private,
+    share: engine.settings.shouldShare(m, s),
+    join: engine.settings.shouldJoin(m, s),
+  }));
+});
+
+handle("recent", async () => engine.dashboard.recentNotes());
+
+handle("setCall", async ({ eventId, key, value }) => {
+  if (typeof eventId !== "string" || !["share", "join"].includes(key) || typeof value !== "boolean") throw new Error("Bad switch");
+  engine.settings.setCallSwitch(eventId, key, value);
+  return true;
+});
+
+handle("setDefaultShare", async (value) => engine.settings.setDefaultShare(Boolean(value)) && true);
+
+handle("setPref", async ({ key, value }) => {
+  if (key === "whisperAccuracy") {
+    if (!["auto", ...Object.keys(engine.whisper.MODELS)].includes(value)) throw new Error("Unknown accuracy");
+    engine.settings.setPrefs({ whisperAccuracy: value });
+    // Get the newly chosen model ready in the background.
+    engine.whisper.ensureWhisper().catch((e) => console.log("[whisper] download failed:", e.message));
+    return engine.whisper.whisperStatus();
+  }
+  if (key === "autoInvite" && value) {
+    if (!prefs().botEmail) throw new Error("Sign in a bot account first");
+    // Needs permission to edit your calendar events, asked for only now.
+    if (!engine.auth.hasScope(engine.auth.INVITE_SCOPE)) {
+      await engine.auth.interactiveLogin({ extraScopes: [engine.auth.INVITE_SCOPE] });
+      auth = engine.auth.getAuthClient();
+      stopBot();
+      startBot();
+      showWindow();
+    }
+    engine.settings.setPrefs({ autoInvite: true });
+    runInvites();
+    return true;
+  }
+  if (!["autoInvite", "startWithWindows", "keepAwake"].includes(key)) throw new Error("Unknown setting");
+  engine.settings.setPrefs({ [key]: Boolean(value) });
+  if (key === "startWithWindows") applyStartWithWindows(Boolean(value));
+  return true;
+});
+
+handle("setClaudeKey", async (key) => {
+  key = String(key || "").trim();
+  await engine.summarize.testKey(key);
+  secret.write(KEY_FILE, key);
+  config.anthropicKey = key;
+  return true;
+});
+
+handle("clearClaudeKey", async () => {
+  fs.rmSync(KEY_FILE, { force: true });
+  config.anthropicKey = "";
+  return true;
+});
+
+handle("setBotName", async (name) => {
+  name = String(name || "").replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!name) throw new Error("Give the bot a name");
+  engine.settings.setPrefs({ botName: name });
+  config.botName = name;
+  return name;
+});
+
+// Signing the bot's browser in or out needs its profile, so the bot pauses meanwhile.
+async function withBotStopped(fn) {
+  if (watcher?.status().busy) throw new Error("The bot is in a call right now. Try again after it ends.");
+  const wasRunning = Boolean(watcher);
+  stopBot();
+  try {
+    return await fn();
+  } finally {
+    if (wasRunning) startBot();
+  }
+}
+
+handle("botSignIn", async () =>
+  withBotStopped(async () => {
+    const { signInBot } = await import("../engine/bot-account.js");
+    const email = await signInBot();
+    if (email === (prefs().account || "").toLowerCase()) {
+      const { signOutBot } = await import("../engine/bot-account.js");
+      await signOutBot();
+      throw new Error("That's your own account. The bot needs a separate Gmail, so it can join your calls as a guest of yours.");
+    }
+    engine.settings.setPrefs({ botEmail: email });
+    config.botEmail = email;
+    setTimeout(runInvites, 1000);
+    showWindow();
+    return email;
+  })
+);
+
+handle("botSignOut", async () =>
+  withBotStopped(async () => {
+    const { signOutBot } = await import("../engine/bot-account.js");
+    await signOutBot();
+    engine.settings.setPrefs({ botEmail: undefined, autoInvite: false });
+    config.botEmail = "";
+    return true;
+  })
+);
+
+handle("setPaused", async (value) => {
+  setPaused(Boolean(value));
+  return true;
+});
+
+handle("signOut", async () => {
+  stopBot();
+  await engine.auth.signOut();
+  engine.settings.setPrefs({ account: undefined, setupDone: false });
+  auth = null;
+  config.ownerEmail = "";
+  updateTray();
+  return true;
+});
+
+handle("openDoc", async (url) => {
+  if (!/^https:\/\/docs\.google\.com\//.test(url)) throw new Error("Not a Google Docs link");
+  await shell.openExternal(url);
+  return true;
+});
+
+// ---- Start ----
+app.on("second-instance", showWindow);
+app.on("before-quit", () => {
+  quitting = true;
+  stopBot();
+});
+app.on("window-all-closed", () => {}); // stay running in the tray
+
+app.whenReady().then(init);
+
+async function init() {
+Object.assign(engine, {
+  config: await import("../engine/config.js"),
+  auth: await import("../engine/google-auth.js"),
+  calendar: await import("../engine/calendar.js"),
+  settings: await import("../engine/settings.js"),
+  dashboard: await import("../engine/dashboard.js"),
+  watcher: await import("../engine/watcher.js"),
+  whisper: await import("../engine/whisper.js"),
+  summarize: await import("../engine/summarize.js"),
+  invite: await import("../engine/invite.js"),
+  claudeCli: await import("../engine/claude-cli.js"),
+});
+config = engine.config.config;
+configureEngineAuth();
+loadClaudeKey();
+app.setAppUserModelId("com.minitely.app");
+tray = new Tray(nativeImage.createFromPath(TRAY_ICON));
+tray.on("click", showWindow);
+// Keep the Windows start-up entry in step with the setting (it may point at an old location).
+if (prefs().setupDone) applyStartWithWindows(prefs().startWithWindows ?? true);
+try {
+  await activate();
+} catch (e) {
+  console.log("[minitely] could not load the saved sign-in:", e.message);
+  auth = null;
+}
+updateTray();
+setInterval(updateTray, 30e3);
+runInvites();
+setInterval(runInvites, 15 * 60e3);
+createWindow();
+}

@@ -1,0 +1,71 @@
+# Minitely
+
+**Meeting minutes, mini effort.** A free, open-source Windows app that joins your Google Meet calls and, when each call ends, emails everyone a Google Doc with a summary, the action points and the full transcript.
+
+- Runs on your own PC. No Minitely server, no account to create, nothing to pay Minitely.
+- Transcribes the call audio with [Whisper](https://github.com/ggml-org/whisper.cpp) on your PC, for free.
+- Writes the summary with Claude: through **Claude Code** if it's installed and signed in on your PC (uses your Claude subscription), or with **your own Claude API key** (Claude Haiku 5.5, about $0.002 a call). Neither? You still get the Doc with the full transcript.
+
+## How it works
+
+1. You sign in with Google once. Minitely asks to see your calendar, create its own Docs in your Drive, and send email from your Gmail. It never reads your inbox or your other files.
+2. When a Meet call on your calendar starts, the bot joins it. It posts a note in the chat saying notes are being taken, saves the live captions with speaker names, and records the audio.
+3. It leaves about a minute after everyone else does.
+4. Within a minute or two, you and your guests get the Doc by email.
+5. Later, Whisper transcribes the audio and the same Doc is updated with a more accurate transcript. Only you get an email about that.
+
+### Your controls
+
+- **Bot joins** and **Share notes** switches for each upcoming call, plus a default for sharing.
+- Put **#private** in a calendar event and only you get its notes.
+- **Bot joins my calls** pauses the bot for everything.
+- **Transcript accuracy:** Auto picks the Whisper size that suits your PC (Fast, Balanced or Accurate) and learns from real calls.
+
+### How the bot gets into calls
+
+- **Guest (default):** the bot asks to join under the name you choose, and you click **Admit** once per call.
+- **Its own Google account (optional):** create a spare Gmail for the bot and sign it in from Settings. Turn on **Add the bot to my Meet invites** and Minitely adds it as a guest on calls you host (without emailing the other guests), so it walks straight in.
+
+## Summaries: Claude Code or an API key
+
+If you use [Claude Code](https://claude.com/claude-code) and it's signed in on this PC, Minitely uses it automatically and you don't need a key. Otherwise:
+
+1. Create an account at [console.anthropic.com](https://console.anthropic.com/) and add a little credit.
+2. Go to **Settings > API keys**, create a key, and copy it.
+3. In Minitely, open **Settings**, paste it into **Claude API key** and click **Save**. Minitely checks it works, then stores it encrypted on your PC.
+
+## Build it yourself
+
+You need Windows 10 or 11, [Node.js](https://nodejs.org/) 22 or later, Microsoft Edge (already on Windows) and [ffmpeg](https://ffmpeg.org/) on your PATH (`winget install Gyan.FFmpeg`).
+
+1. **Google OAuth client.** In the [Google Cloud console](https://console.cloud.google.com/), create a project, enable the **Google Calendar**, **Google Drive** and **Gmail** APIs, set up the OAuth consent screen, and create an OAuth client of type **Desktop app**. Download its JSON as `config/credentials.json`. That file is ignored by git: never commit it.
+2. Install and run:
+   ```
+   npm install
+   npm start
+   ```
+3. While developing, the app keeps its data in `.userdata/` in this folder (ignored by git). Your Google sign-in and Claude key are encrypted there with Windows' protection for your user account.
+
+Whisper downloads itself the first time it's needed (the program is about 9 MB; the model is 60 to 574 MB depending on the accuracy setting). To get it in advance: `npm run install-whisper`.
+
+### Project layout
+
+- `app/`: the desktop app (Electron). `main.js` runs the window, tray icon, sign-in and settings; `ui/` holds the screens.
+- `engine/`: the note-taker: calendar watcher (`watcher.js`), Meet bot (`bot.js`, `audio-capture.js`), Whisper (`whisper.js`, `transcribe.js`), Claude notes (`summarize.js`), Google Doc and email (`deliver.js`), bot account and invites (`bot-account.js`, `invite.js`).
+- `test/`: `npm test` runs the offline checks. `node test/ui-preview.js` renders the screens with sample data. `node test/app-smoke.js` starts the real app and checks the first screen.
+
+## Privacy
+
+- Everything runs on your PC. Call audio is transcribed locally and stays on your PC.
+- The transcript is sent to Claude (through Claude Code or the API, with your own account) to write the summary. With neither, nothing is sent anywhere except Google.
+- Everyone in the call sees the bot and its note-taking message. Tell people you're using a note-taker, and follow the recording laws where you and they are.
+
+## Status
+
+Early and in testing. Done so far: the app, Google sign-in, setup, the bot inside the app, start with Windows, Whisper picked by PC speed, your own Claude key, the optional bot account and auto-invite. Next: a Windows installer with automatic updates, then a beta.
+
+Known limits: Windows only, Google Meet only, English only. The PC must be on and awake when calls start. Meet's layout changes can break the bot until it's updated.
+
+## Licence
+
+[MIT](LICENSE). Free to use, change and share.

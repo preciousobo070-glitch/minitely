@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'">
+<title>Minitely</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- 1. Welcome -->
+<section id="v-welcome" class="view center" hidden>
+  <div class="hero">
+    <img src="../../assets/icon-256.png" alt="" class="logo">
+    <h1>Minitely</h1>
+    <p class="tagline">Meeting minutes, mini effort.</p>
+    <p class="lead">Minitely joins your Google Meet calls and, when they end, sends everyone a Google Doc with the summary, action points and full transcript.</p>
+    <button id="btn-signin" class="btn primary big">Sign in with Google</button>
+    <p class="fine">Minitely asks to see your calendar, create its own Docs in your Drive and send email from your Gmail. It never reads your inbox.</p>
+    <p class="err" id="welcome-err" role="alert"></p>
+  </div>
+</section>
+
+<!-- 1b. Waiting for the browser -->
+<section id="v-signing" class="view center" hidden>
+  <div class="hero">
+    <div class="spinner" aria-hidden="true"></div>
+    <h2>Finish signing in in your browser</h2>
+    <p class="lead">Pick your Google account, tick all three boxes and click Continue. Then come back here.</p>
+    <p class="fine">If Google says "Google hasn't verified this app", click <b>Advanced</b>, then <b>Go to Minitely</b>.</p>
+    <button id="btn-cancel-signin" class="btn">Cancel</button>
+  </div>
+</section>
+
+<!-- 2. Setup: three questions -->
+<section id="v-setup" class="view center" hidden>
+  <form class="card setup" id="setup-form">
+    <p class="step">Signed in as <b id="setup-account"></b></p>
+    <h2>Three quick choices</h2>
+
+    <fieldset>
+      <legend>Who gets the notes after a call?</legend>
+      <label class="choice"><input type="radio" name="share" value="all" checked>
+        <span><b>Everyone on the invite</b><small>You and your guests each get the Doc by email.</small></span></label>
+      <label class="choice"><input type="radio" name="share" value="me">
+        <span><b>Only me</b><small>You can still share a call's notes with its guests from the home screen.</small></span></label>
+    </fieldset>
+
+    <fieldset>
+      <legend><label for="setup-botname">What should the bot be called in your calls?</label></legend>
+      <input class="text" id="setup-botname" name="botname" maxlength="40" required autocomplete="off" placeholder="e.g. Ada's Minitely">
+      <small class="hint">People see this name when the bot asks to join. You click Admit once. (A spare Gmail for the bot, in Settings, skips that.)</small>
+    </fieldset>
+
+    <fieldset>
+      <legend>Start Minitely when Windows starts?</legend>
+      <label class="choice"><input type="radio" name="boot" value="yes" checked>
+        <span><b>Yes</b><small>Recommended. Minitely can only join calls while it's running.</small></span></label>
+      <label class="choice"><input type="radio" name="boot" value="no">
+        <span><b>No, I'll open it myself</b></span></label>
+    </fieldset>
+
+    <button type="submit" class="btn primary big">Finish setup</button>
+    <p class="err" id="setup-err" role="alert"></p>
+  </form>
+</section>
+
+<!-- 3. Home -->
+<section id="v-home" class="view" hidden>
+  <header class="top">
+    <div class="brand"><img src="../../assets/icon-32.png" alt=""><b>Minitely</b></div>
+    <div class="status" id="status"></div>
+    <button class="btn ghost" id="btn-settings" aria-expanded="false">Settings</button>
+  </header>
+
+  <main class="wrap">
+    <div class="card notice" id="key-banner" hidden>
+      <div class="row"><div class="info"><div class="title">Add your Claude API key for summaries</div>
+        <div class="meta">Without it, your notes have the full transcript but no summary or action points.</div></div>
+        <button class="btn primary" id="btn-add-key">Add key</button></div>
+    </div>
+
+    <div class="card" id="settings" hidden>
+      <div class="row"><div class="info"><div class="title">Account</div><div class="meta" id="set-account"></div></div>
+        <button class="btn" id="btn-signout">Sign out</button></div>
+      <div class="row wrap-row" id="key-row"><div class="info"><div class="title">Claude API key</div>
+        <div class="meta" id="key-meta"></div></div>
+        <form class="keyform" id="key-form">
+          <label class="sr" for="key-input">Claude API key</label>
+          <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+          <button class="btn primary" type="submit" id="key-save">Save</button>
+          <button class="btn" type="button" id="key-remove" hidden>Remove</button>
+        </form></div>
+      <div class="row wrap-row" id="botname-row"><div class="info"><div class="title">Bot's name in calls</div>
+        <div class="meta">What people see when the bot asks to join. You click Admit once per call.</div></div>
+        <form class="keyform" id="botname-form">
+          <label class="sr" for="botname-input">Bot's name in calls</label>
+          <input id="botname-input" maxlength="40" autocomplete="off">
+          <button class="btn" type="submit">Save</button>
+        </form></div>
+      <div class="row"><div class="info"><div class="title">Bot's own Google account <span class="muted">(optional)</span></div>
+        <div class="meta" id="botacct-meta"></div></div>
+        <button class="btn" id="btn-botacct"></button></div>
+      <div class="row"><div class="info"><div class="title">Add the bot to my Meet invites</div><div class="meta" id="invite-meta">So nobody has to click Admit on calls you host.</div></div>
+        <div class="sw"><button class="toggle" id="set-invite" role="switch" aria-checked="false" aria-label="Add the bot to my Meet invites"></button></div></div>
+      <div class="row"><div class="info"><div class="title">Start with Windows</div><div class="meta">Minitely can only join calls while it's running.</div></div>
+        <div class="sw"><button class="toggle" id="set-boot" role="switch" aria-checked="false" aria-label="Start with Windows"></button></div></div>
+      <div class="row"><div class="info"><div class="title">Keep this PC awake during calls</div><div class="meta">Stops sleep mode cutting a recording short.</div></div>
+        <div class="sw"><button class="toggle" id="set-awake" role="switch" aria-checked="false" aria-label="Keep this PC awake during calls"></button></div></div>
+      <div class="row"><div class="info"><div class="title">Transcript accuracy</div><div class="meta" id="set-whisper-meta"></div></div>
+        <div class="seg" role="radiogroup" aria-label="Transcript accuracy" id="set-whisper">
+          <button role="radio" data-v="auto">Auto</button><button role="radio" data-v="fast">Fast</button><button role="radio" data-v="balanced">Balanced</button><button role="radio" data-v="accurate">Accurate</button>
+        </div></div>
+    </div>
+
+    <div class="card">
+      <div class="row"><div class="info"><div class="title">Bot joins my calls</div>
+        <div class="meta">Turn off to pause Minitely for every call. Each call's own switch still applies when it's on.</div></div>
+        <div class="sw"><button class="toggle" id="bot-on" role="switch" aria-checked="false" aria-label="Bot joins my calls"></button></div></div>
+    </div>
+
+    <div class="card" id="def-card">
+      <div class="row"><div class="info"><div class="title">Send notes to guests by default</div>
+        <div class="meta">For any call you haven't switched yourself. Off means only you get the notes.</div></div>
+        <div class="sw"><button class="toggle" id="def" role="switch" aria-checked="false" aria-label="Send notes to guests by default"></button></div></div>
+    </div>
+
+    <h2>Upcoming Meet calls <span class="muted">(next 7 days)</span></h2>
+    <div class="card" id="calls"><div class="empty">Loading your calendar…</div></div>
+    <p class="err" id="home-err" role="alert"></p>
+
+    <h2>Recent notes</h2>
+    <div class="card" id="recent"><div class="empty">Loading…</div></div>
+  </main>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>
