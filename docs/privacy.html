@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Minitely</title>
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><img src="icon.png" alt=""><a href="./">Minitely</a><nav><a href="./">Home</a><a href="privacy.html">Privacy</a><a href="https://github.com/preciousobo070-glitch/minitely">GitHub</a></nav></header>
+<h1>Privacy policy</h1>
+<p class="muted">Minitely · Last updated 15 December 2026</p>
+<p>Minitely is a free, open-source Windows app. It runs entirely on your own computer. There is no Minitely server: we never receive your Google data, recordings, transcripts or notes. This page explains what the app accesses on your behalf and what it does with it.</p>
+
+<h2>Google data the app uses</h2>
+<ul>
+<li><strong>Your name and email address</strong>, to show which account is signed in and to recognise you on calls.</li>
+<li><strong>Google Calendar (read only)</strong>, to find upcoming calls with a Google Meet link, their times, titles and the email addresses of the people invited.</li>
+<li><strong>Google Calendar events (only if you turn on "Add the bot to my Meet invites")</strong>, to add your bot's email address to calls you organise. It changes nothing else and sends no invitation emails.</li>
+<li><strong>Google Drive (only files it creates)</strong>, to create the meeting-notes Google Doc in your Drive and share it with the people invited to that call. It cannot see or change any other file.</li>
+<li><strong>Gmail (send only)</strong>, to email the notes from your account to the people invited to that call. It cannot read your inbox.</li>
+</ul>
+<p>Your Google sign-in is stored encrypted on your computer, using Windows' own protection.</p>
+
+<h2>Meeting content</h2>
+<ul>
+<li>During a call the bot saves Google Meet's live captions and the call audio on your computer.</li>
+<li>The audio is turned into a transcript on that same computer, using the Whisper speech model. It isn't uploaded anywhere for this.</li>
+<li>To write the summary and action points, the transcript text is sent to Anthropic's Claude, through Claude Code or your own Claude API key. Anthropic processes it under <a href="https://www.anthropic.com/legal/privacy">its own privacy policy</a>. If you set up neither, nothing is sent, and the notes contain the transcript only.</li>
+<li>The notes are shared only with the people on that call's invite, or only with you, depending on your settings.</li>
+</ul>
+
+<h2>What Minitely does not do</h2>
+<ul>
+<li>It does not sell, rent or share data with anyone, or use it for advertising.</li>
+<li>It does not use Google data to train AI models.</li>
+<li>Minitely's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+</ul>
+
+<h2>Storage and deletion</h2>
+<p>Recordings and transcripts stay on your computer, and notes in your Google Drive, until you delete them. Uninstalling Minitely removes the app; its data folder (in your Windows AppData) can be deleted too. You can remove Minitely's access to your Google account at any time from your <a href="https://myaccount.google.com/connections">Google Account's third-party connections page</a>.</p>
+<p>If you were on a call that someone recorded with Minitely, the recording is on their computer, not ours: ask them to delete it.</p>
+
+<h2>Updates</h2>
+<p>Minitely checks GitHub for new versions. This sends nothing about you beyond what any download from GitHub does.</p>
+
+<h2>Contact</h2>
+<p>Email <a href="mailto:notetakerbot5@gmail.com">notetakerbot5@gmail.com</a> or open an issue on <a href="https://github.com/preciousobo070-glitch/minitely/issues">GitHub</a>.</p>
+<footer>Minitely is free and open source (MIT licence). Questions: <a href="https://github.com/preciousobo070-glitch/minitely/issues">GitHub issues</a> or <a href="mailto:notetakerbot5@gmail.com">notetakerbot5@gmail.com</a>.</footer>
+</body></html>
