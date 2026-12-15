@@ -6,6 +6,14 @@
 - Transcribes the call audio with [Whisper](https://github.com/ggml-org/whisper.cpp) on your PC, for free.
 - Writes the summary with Claude: through **Claude Code** if it's installed and signed in on your PC (uses your Claude subscription), or with **your own Claude API key** (Claude Haiku 5.5, about $0.002 a call). Neither? You still get the Doc with the full transcript.
 
+## Download
+
+1. Go to [Releases](https://github.com/preciousobo070-glitch/minitely/releases/latest) and download **Minitely-Setup-x.y.z.exe**.
+2. Run it. Windows may say **"Windows protected your PC"** because the installer isn't signed yet: click **More info**, then **Run anyway**.
+3. Open Minitely, click **Sign in with Google**, and answer three quick questions. Google shows **"Google hasn't verified this app"** while the app is in review: click **Advanced**, then **Go to Minitely**.
+
+Minitely updates itself when a new version comes out (overnight, or when you click **Restart now**, never during a call).
+
 ## How it works
 
 1. You sign in with Google once. Minitely asks to see your calendar, create its own Docs in your Drive, and send email from your Gmail. It never reads your inbox or your other files.
@@ -36,6 +44,9 @@ If you use [Claude Code](https://claude.com/claude-code) and it's signed in on t
 
 ## Build it yourself
 
+Only needed if you want to change the code. To build the installer: `npm run dist` (output in `dist/`).
+
+
 You need Windows 10 or 11, [Node.js](https://nodejs.org/) 22 or later, Microsoft Edge (already on Windows) and [ffmpeg](https://ffmpeg.org/) on your PATH (`winget install Gyan.FFmpeg`).
 
 1. **Google OAuth client.** In the [Google Cloud console](https://console.cloud.google.com/), create a project, enable the **Google Calendar**, **Google Drive** and **Gmail** APIs, set up the OAuth consent screen, and create an OAuth client of type **Desktop app**. Download its JSON as `config/credentials.json`. That file is ignored by git: never commit it.
@@ -62,7 +73,7 @@ Whisper downloads itself the first time it's needed (the program is about 9 MB; 
 
 ## Status
 
-Early and in testing. Done so far: the app, Google sign-in, setup, the bot inside the app, start with Windows, Whisper picked by PC speed, your own Claude key, the optional bot account and auto-invite. Next: a Windows installer with automatic updates, then a beta.
+Early and in testing (beta). Next: Google's app verification (removes the warning and the 100-user limit) and a signed installer.
 
 Known limits: Windows only, Google Meet only, English only. The PC must be on and awake when calls start. Meet's layout changes can break the bot until it's updated.
 

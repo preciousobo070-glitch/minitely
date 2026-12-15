@@ -10,15 +10,87 @@
     "start": "electron .",
     "engine": "node --env-file=.env engine/index.js",
     "test": "node test/offline-test.js",
-    "install-whisper": "node engine/install-whisper.js"
+    "install-whisper": "node engine/install-whisper.js",
+    "dist": "electron-builder --win nsis --publish never",
+    "release": "electron-builder --win nsis --publish always"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",
+    "electron-updater": "^6.8.11",
+    "ffmpeg-static": "^5.3.0",
     "googleapis": "^191.0.0",
     "playwright-core": "^1.66.0"
   },
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "author": "Precious Obo",
+  "homepage": "https://github.com/preciousobo070-glitch/minitely",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/preciousobo070-glitch/minitely.git"
+  },
+  "build": {
+    "appId": "com.minitely.app",
+    "productName": "Minitely",
+    "copyright": "Copyright © 2026 Precious Obo",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "app/**",
+      "engine/**",
+      "assets/**",
+      "package.json",
+      "LICENSE",
+      "!**/*.md",
+      "!engine/index.js",
+      "!engine/join-now.js",
+      "!engine/improve.js",
+      "!engine/reprocess.js"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/playwright-core/**"
+    ],
+    "extraResources": [
+      {
+        "from": "config/credentials.json",
+        "to": "credentials.json"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon-256.png",
+      "artifactName": "Minitely-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Minitely",
+      "deleteAppDataOnUninstall": false,
+      "license": "LICENSE"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "preciousobo070-glitch",
+        "repo": "minitely",
+        "releaseType": "draft"
+      }
+    ]
+  }
 }

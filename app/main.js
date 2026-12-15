@@ -4,6 +4,10 @@ import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImag
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ffmpegStatic from "ffmpeg-static";
+import updaterPkg from "electron-updater";
+
+const { autoUpdater } = updaterPkg;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, "..");
@@ -21,6 +25,9 @@ if (!app.isPackaged && fs.existsSync(path.join(ROOT, ".env"))) process.loadEnvFi
 const DATA = path.join(app.getPath("userData"), "data");
 process.env.MINITELY_DATA_DIR = DATA;
 process.env.MINITELY_TOOLS_DIR = path.join(app.getPath("userData"), "tools");
+// ffmpeg (turns the call recording into audio Whisper can read) ships inside Minitely.
+// In the installed app it's unpacked next to the app archive so Windows can run it.
+if (!process.env.FFMPEG && ffmpegStatic) process.env.FFMPEG = ffmpegStatic.replace("app.asar", "app.asar.unpacked");
 
 // Everything the app and bot print also goes to a log file, for when something goes wrong.
 fs.mkdirSync(DATA, { recursive: true });
@@ -159,6 +166,40 @@ async function runInvites() {
   }
 }
 
+// ---- Automatic updates (installed app only), from the GitHub releases ----
+let update = null; // { version, ready }
+
+function setupUpdates() {
+  if (!app.isPackaged) return;
+  autoUpdater.logger = { info: (m) => console.log("[update]", m), warn: (m) => console.log("[update]", m), error: (m) => console.log("[update] error:", m), debug: () => {} };
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("update-available", (i) => (update = { version: i.version, ready: false }));
+  autoUpdater.on("update-downloaded", (i) => {
+    update = { version: i.version, ready: true };
+    updateTray();
+    win?.webContents.send("minitely:changed");
+  });
+  autoUpdater.on("error", (e) => console.log("[update] check failed:", e.message));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 60e3);
+  setInterval(check, 6 * 3600e3);
+  // Install by itself in the small hours, never during a call.
+  setInterval(() => {
+    const h = new Date().getHours();
+    if (update?.ready && !watcher?.status().busy && h >= 2 && h < 5 && !win?.isVisible()) installUpdate();
+  }, 10 * 60e3);
+}
+
+function installUpdate() {
+  if (!update?.ready) return false;
+  if (watcher?.status().busy) throw new Error("The bot is in a call. Minitely will update after it.");
+  quitting = true;
+  stopBot();
+  autoUpdater.quitAndInstall(true, true); // silent, then reopen Minitely
+  return true;
+}
+
 function setPaused(paused) {
   engine.settings.setPrefs({ paused });
   if (paused) stopBot();
@@ -234,6 +275,7 @@ function updateTray() {
       { label: "Open Minitely", click: showWindow },
       { label: status, enabled: false },
       ...(auth && prefs().setupDone ? [{ label: paused ? "Resume the bot" : "Pause the bot", click: () => setPaused(!paused) }] : []),
+      ...(update?.ready ? [{ label: `Restart to update (v${update.version})`, click: () => { try { installUpdate(); } catch {} } }] : []),
       { type: "separator" },
       {
         label: "Quit Minitely",
@@ -271,6 +313,8 @@ handle("state", async () => {
     whisper: engine.whisper.whisperStatus(),
     botName: p.botName || "Minitely",
     botAccount: p.botEmail || null,
+    version: app.getVersion(),
+    update,
     claudeKey: config.anthropicKey
       ? { set: true, hint: "…" + config.anthropicKey.slice(-4) }
       : { set: false, claudeCode: engine.claudeCli.claudeCliAvailable() },
@@ -418,6 +462,8 @@ handle("botSignOut", async () =>
   })
 );
 
+handle("installUpdate", async () => installUpdate());
+
 handle("setPaused", async (value) => {
   setPaused(Boolean(value));
   return true;
@@ -480,5 +526,6 @@ updateTray();
 setInterval(updateTray, 30e3);
 runInvites();
 setInterval(runInvites, 15 * 60e3);
+setupUpdates();
 createWindow();
 }

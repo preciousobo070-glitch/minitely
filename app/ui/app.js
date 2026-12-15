@@ -130,8 +130,15 @@ function renderBot() {
   setToggle($("set-invite"), Boolean(acct) && state.autoInvite);
 }
 
+function renderUpdate() {
+  const u = state.update;
+  $("update-banner").hidden = !u?.ready;
+  if (u?.ready) $("update-title").textContent = `Minitely ${u.version} is ready to install`;
+}
+
 function renderStatus() {
   const b = state.bot;
+  renderUpdate();
   renderKey();
   renderBot();
   setToggle($("bot-on"), !state.paused);
@@ -148,7 +155,7 @@ function renderStatus() {
 async function renderHome() {
   renderStatus();
   setToggle($("def"), state.defaultShare);
-  $("set-account").textContent = state.account || "";
+  $("set-account").textContent = `${state.account || ""} · Minitely ${state.version}`;
   setToggle($("set-boot"), state.startWithWindows);
   setToggle($("set-awake"), state.keepAwake);
   renderCalls();
@@ -273,6 +280,14 @@ $("btn-botacct").onclick = async () => {
     btn.disabled = false;
     state = await ask(api.state);
     renderBot();
+  }
+};
+$("btn-update").onclick = async () => {
+  $("home-err").textContent = "";
+  try {
+    await ask(api.installUpdate);
+  } catch (err) {
+    $("home-err").textContent = err.message;
   }
 };
 $("set-awake").onclick = () => flip($("set-awake"), (v) => ask(api.setPref, "keepAwake", v));

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("minitely", {
   setDefaultShare: (value) => call("setDefaultShare", value),
   setPref: (key, value) => call("setPref", { key, value }),
   setPaused: (value) => call("setPaused", value),
+  installUpdate: () => call("installUpdate"),
   setBotName: (name) => call("setBotName", name),
   botSignIn: () => call("botSignIn"),
   botSignOut: () => call("botSignOut"),
