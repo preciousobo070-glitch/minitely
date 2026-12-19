@@ -153,6 +153,32 @@ ${
 </div>`;
 }
 
+/** After the call: share the existing Doc with more people and email them the notes. */
+export async function sendNotesTo({ auth, meeting, notes, docId, docUrl, emails }) {
+  const drive = google.drive({ version: "v3", auth });
+  const gmail = google.gmail({ version: "v1", auth });
+  const failed = await shareDoc(drive, docId, emails);
+  const ok = emails.filter((e) => !failed.includes(e));
+  if (!ok.length) throw new Error(`Couldn't share the Doc with ${emails.join(", ")}. Check the address.`);
+  let pdf = null;
+  try {
+    pdf = await exportPdf(drive, docId);
+  } catch (e) {
+    console.warn("[deliver] PDF export failed, sending link only:", e.message);
+  }
+  const dateTag = new Date(meeting.start || Date.now()).toISOString().slice(0, 10);
+  const raw = buildEmail({
+    to: ok,
+    subject: `Notes: ${meeting.title}`,
+    html: emailBody({ meeting, notes, docUrl }),
+    pdf,
+    pdfName: `${meeting.title} - Notes (${dateTag})`.replace(/[\\/:*?"<>|]/g, "-") + ".pdf",
+  });
+  await gmail.users.messages.send({ userId: "me", requestBody: { raw } });
+  console.log(`[deliver] sent notes for "${meeting.title}" to: ${ok.join(", ")}`);
+  return { sent: ok, failed };
+}
+
 /** Full delivery. Returns { docUrl, recipients }. */
 export async function deliver({ auth, meeting, notes, entries }) {
   const drive = google.drive({ version: "v3", auth });
@@ -206,6 +232,13 @@ export async function updateDoc({ auth, docId, meeting, notes, entries, transcri
     fileId: docId,
     media: { mimeType: "text/html", body: Readable.from([buildDocHtml({ meeting, notes, entries, transcriptNote })]) },
   });
+}
+
+/** One person's own tasks, from the user's Gmail, so replies come back to the user. */
+export async function emailPerson({ auth, to, subject, html }) {
+  const gmail = google.gmail({ version: "v1", auth });
+  const raw = buildEmail({ to: [to], subject: subject.replace(/[\r\n]+/g, " "), html });
+  await gmail.users.messages.send({ userId: "me", requestBody: { raw } });
 }
 
 /** Short email to the owner only, saying the improved version is in the same Doc. */

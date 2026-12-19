@@ -1,6 +1,7 @@
 // Finds Google Meet calls on your calendar that are starting now.
 import { google } from "googleapis";
 import { config } from "./config.js";
+import { loadSettings, shouldAttend } from "./settings.js";
 
 /** Pull a Meet link out of an event (conference data, or a link pasted in the description/location). */
 export function meetLinkOf(ev) {
@@ -62,14 +63,17 @@ export async function meetingsStartingNow(auth) {
   });
 
   const out = [];
+  const settings = loadSettings();
   for (const ev of res.data.items || []) {
     if (ev.status === "cancelled" || !ev.start?.dateTime) continue; // skip all-day
     const start = Date.parse(ev.start.dateTime);
     const end = Date.parse(ev.end.dateTime);
     if (start - config.joinMinutesEarly * 60e3 > now || end <= now) continue;
     const me = (ev.attendees || []).find((a) => a.self);
-    if (me?.responseStatus === "declined") continue;
-    if (config.onlyMyMeetings && !ev.organizer?.self) continue;
+    // You declined: the bot stays out too, unless you asked it to attend for you.
+    const attend = shouldAttend({ eventId: ev.id }, settings);
+    if (me?.responseStatus === "declined" && !attend) continue;
+    if (config.onlyMyMeetings && !ev.organizer?.self && !attend) continue;
     const m = toMeeting(ev);
     if (m.meetUrl) out.push(m);
   }

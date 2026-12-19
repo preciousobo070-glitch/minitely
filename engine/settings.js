@@ -44,8 +44,20 @@ export function shouldShare(meeting, s = loadSettings()) {
   return own ?? s.defaultShare;
 }
 
+/** "Attend for me": the user can't make this call, so the bot sits in for them. */
+export function shouldAttend(meeting, s = loadSettings()) {
+  return Boolean(meeting.eventId && s.calls[meeting.eventId]?.attend);
+}
+
+/** What the bot says in the chat when it attends for the user ("" = say nothing about it). */
+export function attendMessage(meeting, s = loadSettings()) {
+  return s.calls[meeting.eventId]?.attendMessage ?? defaultAttendMessage(s);
+}
+export const defaultAttendMessage = (s = loadSettings()) => `${s.firstName || "Someone on the invite"} can't make this call, so Minitely is taking notes for them.`;
+
 /** Should the bot join this call at all? */
 export function shouldJoin(meeting, s = loadSettings()) {
+  if (shouldAttend(meeting, s)) return true;
   return (meeting.eventId ? s.calls[meeting.eventId]?.join : undefined) ?? true;
 }
 

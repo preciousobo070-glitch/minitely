@@ -5,7 +5,7 @@
 <body>
 <header><img src="icon.png" alt=""><a href="./">Minitely</a><nav><a href="./">Home</a><a href="privacy.html">Privacy</a><a href="https://github.com/preciousobo070-glitch/minitely">GitHub</a></nav></header>
 <h1>Privacy policy</h1>
-<p class="muted">Minitely · Last updated 15 December 2026</p>
+<p class="muted">Minitely · Last updated 19 December 2026</p>
 <p>Minitely is a free, open-source Windows app. It runs entirely on your own computer. There is no Minitely server: we never receive your Google data, recordings, transcripts or notes. This page explains what the app accesses on your behalf and what it does with it.</p>
 
 <h2>Google data the app uses</h2>
@@ -14,7 +14,7 @@
 <li><strong>Google Calendar (read only)</strong>, to find upcoming calls with a Google Meet link, their times, titles and the email addresses of the people invited.</li>
 <li><strong>Google Calendar events (only if you turn on "Add the bot to my Meet invites")</strong>, to add your bot's email address to calls you organise. It changes nothing else and sends no invitation emails.</li>
 <li><strong>Google Drive (only files it creates)</strong>, to create the meeting-notes Google Doc in your Drive and share it with the people invited to that call. It cannot see or change any other file.</li>
-<li><strong>Gmail (send only)</strong>, to email the notes from your account to the people invited to that call. It cannot read your inbox.</li>
+<li><strong>Gmail (send only)</strong>, to email the notes from your account to the people invited to that call or that you choose, to email you reminders about your own tasks (you can turn these off), and, only when you choose to, to remind someone else from a call about a task they took on. It cannot read your inbox.</li>
 </ul>
 <p>Your Google sign-in is stored encrypted on your computer, using Windows' own protection.</p>
 
@@ -22,7 +22,7 @@
 <ul>
 <li>During a call the bot saves Google Meet's live captions and the call audio on your computer.</li>
 <li>The audio is turned into a transcript on that same computer, using the Whisper speech model. It isn't uploaded anywhere for this.</li>
-<li>To write the summary and action points, the transcript text is sent to Anthropic's Claude, through Claude Code or your own Claude API key. Anthropic processes it under <a href="https://www.anthropic.com/legal/privacy">its own privacy policy</a>. If you set up neither, nothing is sent, and the notes contain the transcript only.</li>
+<li>To write the summary and action points, the transcript text is sent to Anthropic's Claude, along with your open tasks from earlier calls so it can spot ones that are finished, through Claude Code or your own Claude API key. Anthropic processes it under <a href="https://www.anthropic.com/legal/privacy">its own privacy policy</a>. If you set up neither, nothing is sent, and the notes contain the transcript only.</li>
 <li>The notes are shared only with the people on that call's invite, or only with you, depending on your settings.</li>
 </ul>
 

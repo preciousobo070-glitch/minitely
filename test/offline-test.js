@@ -114,4 +114,38 @@ assert.equal(noKey.noKey, true);
 assert.equal(noKey.action_points.length, 0);
 await assert.rejects(testKey("hello"), /doesn't look like/);
 console.log("ok  no Claude key -> transcript-only notes");
+
+// Empty calls: the bot's own "You" lines don't count, and nothing is sent
+{
+  const { processSaved } = await import("../engine/pipeline.js");
+  const { events } = await import("../engine/events.js");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "minitely-empty-"));
+  cfg.ownerEmail = "owner@example.com";
+  const seen = [];
+  events.on("empty", (e) => seen.push(e.reason));
+  const run = async (recording) => {
+    const f = path.join(dir, "call.json");
+    fs.writeFileSync(f, JSON.stringify({ meeting: { title: "Empty", attendees: ["a@example.com"] }, recording, notes: null, delivered: null }));
+    return processSaved(f);
+  };
+  const a = await run({ entries: [{ speaker: "You", text: "a TV in the room", at: 0 }], sawOthers: false });
+  const b = await run({ entries: [], sawOthers: true });
+  assert.deepEqual([a.skipped, b.skipped, a.delivered, b.delivered, a.notes], ["nobody-joined", "nothing-said", null, null, null]);
+  assert.deepEqual(seen, ["nobody-joined", "nothing-said"]);
+  fs.rmSync(dir, { recursive: true });
+  console.log("ok  empty calls send nothing");
+}
+{
+  const { whisperHeard, keepTasks } = await import("../engine/notes.js");
+  const talk = [{ text: "we agreed Samuel will write the content this week and David will edit every video before Friday so Sophia can share them with the whole team" }];
+  assert.equal(whisperHeard([{ text: "Speakers: Thank you. ".repeat(60) }], talk), false, "made-up filler isn't speech");
+  assert.equal(whisperHeard([], talk), false);
+  assert.equal(whisperHeard(talk, talk), true);
+  const quick = { action_points: [{ task: "Edit" }] };
+  assert.equal(keepTasks({ summary: [], action_points: [] }, quick).action_points.length, 1);
+  assert.equal(keepTasks({ action_points: [{ task: "A" }, { task: "B" }] }, quick).action_points.length, 2);
+  console.log("ok  Whisper can't wipe tasks");
+}
 console.log("\nAll offline checks passed.");

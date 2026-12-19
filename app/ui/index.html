@@ -290,6 +290,26 @@
           </form></div>
       </div>
 
+      <h2>Reminders</h2>
+      <div class="card" id="set-reminders">
+        <div class="row"><div class="info"><div class="title">Remind me about my open tasks</div><div class="meta" id="rem-next"></div></div>
+          <div class="sw"><button class="toggle" id="rem-on" role="switch" aria-checked="false" aria-label="Remind me about my open tasks"></button></div></div>
+        <div class="row wrap-row rem-opt"><div class="info"><div class="title">How often</div><div class="meta">One message with all your open tasks. Anything with a deadline also comes up the day before, on the day, and for 3 days after.</div></div>
+          <div class="seg" role="radiogroup" aria-label="How often" id="rem-every">
+            <button role="radio" data-v="weekdays">Weekdays</button><button role="radio" data-v="daily">Daily</button><button role="radio" data-v="weekly">Weekly</button>
+          </div></div>
+        <div class="row wrap-row rem-opt"><div class="info"><div class="title">What time</div><div class="meta">If your PC is off then, it comes as soon as your PC is back on.</div></div>
+          <div class="rem-when"><select class="text" id="rem-day" aria-label="Day of the week">
+            <option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option>
+          </select><input class="text" type="time" id="rem-time" aria-label="Reminder time" required></div></div>
+        <div class="row wrap-row rem-opt"><div class="info"><div class="title">Where</div><div class="meta">Emails go to your own address only.</div></div>
+          <div class="seg" role="radiogroup" aria-label="Where" id="rem-via">
+            <button role="radio" data-v="both">Both</button><button role="radio" data-v="desktop">Desktop</button><button role="radio" data-v="email">Email</button>
+          </div></div>
+        <div class="row rem-opt"><div class="info"><div class="title">See what it looks like</div><div class="meta">Sends one now. Your next reminder still comes as usual.</div></div>
+          <button class="btn" id="rem-now">Send one now</button></div>
+      </div>
+
       <h2>Appearance</h2>
       <div class="card">
         <div class="row wrap-row"><div class="info"><div class="title">Theme</div><div class="meta">Light, dark, or follow your Windows setting.</div></div>

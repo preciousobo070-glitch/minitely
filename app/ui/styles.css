@@ -369,3 +369,54 @@ legend { font-weight: 600; margin-bottom: 8px; }
 .del-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
 :root[data-mode] .btn.danger { background: var(--danger); color: #fff; border: 0; box-shadow: none; }
 :root[data-mode] .btn.danger-ghost { background: transparent; color: #f97066; border: 1px solid color-mix(in srgb, #f97066 40%, var(--line)); box-shadow: none; }
+
+/* Send to someone else */
+.send-form { display: flex; gap: 8px; margin: 10px 0 6px; }
+.send-form input { flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+.heads-up { background: var(--warn-bg, #fff6e0); color: var(--warn-ink, #6b4a00); border-radius: 8px; padding: 8px 10px; }
+:root[data-mode="dark"] .heads-up { background: #3a2f12; color: #f3dfa6; }
+
+/* Reminders */
+.rem-when { display: flex; gap: 8px; }
+.rem-opt[hidden], .rem-when [hidden] { display: none; }
+.rem-when .text { width: auto; font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+:root[data-mode="dark"] .rem-when .text { color-scheme: dark; }
+.bell { margin-left: auto; width: 30px; height: 30px; flex-shrink: 0; border: 0; border-radius: 8px; background: transparent; color: var(--brand); cursor: pointer; position: relative; }
+.bell + .icon-btn { margin-left: 0; }
+.bell::before { content: ""; position: absolute; inset: 6px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0'/%3E%3C/svg%3E") center / contain no-repeat; }
+.bell.off, .bell.snoozed { color: var(--muted); }
+.bell.off::after { content: ""; position: absolute; left: 50%; top: 50%; width: 20px; height: 2px; border-radius: 2px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }
+.bell.snoozed { opacity: .6; }
+.bell:hover { background: color-mix(in srgb, var(--brand) 12%, transparent); }
+.bell:focus-visible { outline: 2px solid var(--brand); }
+.bell-menu { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.overdue { color: var(--danger); font-weight: 600; }
+
+/* Reminding other people */
+.guest-panel { margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; max-width: 560px; }
+.guest-panel > label, .guest-row { display: block; font-size: 13px; font-weight: 600; }
+.guest-panel .text, .guest-row .text { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; font: inherit; font-weight: 400; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+.guest-row { margin: 12px 0; }
+.guest-row .text:disabled { opacity: .65; }
+.guest-row .meta { font-weight: 400; }
+.guest-tasks { margin: 10px 0; }
+.guest-mail { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--bg); font-size: 13px; }
+.guest-mail pre { margin: 8px 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* "Is this done?" */
+.maybe { margin-top: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px; max-width: 560px; background: color-mix(in srgb, var(--brand) 9%, transparent); }
+.maybe blockquote { margin: 6px 0 10px; padding-left: 10px; border-left: 3px solid var(--brand); overflow-wrap: anywhere; }
+.maybe-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Attend for me */
+.btn.attending { color: var(--brand); border-color: var(--brand); font-weight: 600; }
+.attend-panel { margin: 0 20px 18px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.attend-panel .text { display: block; width: 100%; box-sizing: border-box; margin: 8px 0; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); resize: vertical; }
+.attend-panel .text[hidden] { display: none; }
+.catchup { margin: 16px 0 22px; padding: 16px 18px; border-radius: 12px; background: color-mix(in srgb, var(--brand) 9%, transparent); }
+.catchup h4 { margin: 14px 0 4px; }
+.catchup ul { margin: 0; padding-left: 18px; }
+.catchup li { margin: 6px 0; }
+.catchup blockquote { margin: 4px 0 8px; padding-left: 10px; border-left: 3px solid var(--brand); font-size: 13px; overflow-wrap: anywhere; }
+.catchup cite { display: block; font-style: normal; color: var(--muted); font-size: 12px; }
+.next-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

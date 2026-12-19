@@ -9,6 +9,20 @@ function pageAudioTap() {
   window.__ntTap = true;
   let ctx, dest, recorder;
   const seen = new Set();
+  const meters = []; // one per incoming track, to log whether any sound is arriving
+
+  // Every minute, report the loudest level each track had (0 = silence). Goes to the app log.
+  setInterval(() => {
+    if (!meters.length) return;
+    const levels = meters.map((m) => {
+      const peak = m.peak;
+      m.peak = 0;
+      return `${m.label}:${peak.toFixed(3)}${m.track.muted ? "(muted)" : ""}${m.track.readyState === "ended" ? "(ended)" : ""}`;
+    });
+    try {
+      window.__ntAudioLevel(`ctx=${ctx && ctx.state} tracks=${meters.length} ${levels.join(" ")}`);
+    } catch {}
+  }, 60000);
 
   const ensure = () => {
     if (ctx) return;
@@ -51,6 +65,16 @@ function pageAudioTap() {
     (window.__ntEls = window.__ntEls || []).push(el);
     const src = ctx.createMediaStreamSource(stream);
     src.connect(dest);
+    const an = ctx.createAnalyser();
+    an.fftSize = 2048;
+    src.connect(an);
+    const m = { label: "t" + meters.length, track, peak: 0 };
+    meters.push(m);
+    const buf = new Float32Array(an.fftSize);
+    setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      for (const v of buf) if (Math.abs(v) > m.peak) m.peak = Math.abs(v);
+    }, 250);
   };
 
   const Orig = window.RTCPeerConnection;
@@ -88,6 +112,7 @@ export async function attachAudioRecorder(page, file) {
   await page.exposeFunction("__ntAudioStarted", (t) => {
     startedAt ??= t;
   });
+  await page.exposeFunction("__ntAudioLevel", (line) => console.log(`[audio] ${line}`));
   await page.addInitScript(pageAudioTap);
   return {
     file,

@@ -161,7 +161,7 @@ $("setup-form").onsubmit = async (e) => {
 // ---- The frame: status line, menu badge, banners ----
 function nextCall() {
   const now = Date.now();
-  return calls.find((c) => c.join && !c.declined && Date.parse(c.start) > now);
+  return calls.find((c) => c.join && (!c.declined || c.attend) && Date.parse(c.start) > now);
 }
 
 function renderShell() {
@@ -288,6 +288,16 @@ function renderNextCard(upcoming) {
     b.dataset.goto = "calls";
   }
   actions.append(b);
+  if (!now || n.attend) {
+    const a = document.createElement("button");
+    a.className = "btn" + (n.attend ? " attending" : "");
+    a.textContent = n.attend ? "Attending for you" : "Attend for me";
+    a.onclick = () => {
+      attendOpen = n.eventId;
+      go("calls");
+    };
+    actions.append(a);
+  }
 }
 
 $("bot-on").onclick = () =>
@@ -378,7 +388,94 @@ async function updateTaskCounts(list) {
   $("nav-tasks").hidden = !open;
 }
 
-async function renderTasks() {
+const dayLeft = (d) => Math.round((new Date(`${d}T12:00:00`) - new Date().setHours(12, 0, 0, 0)) / 86400e3);
+const dayName = (d) => new Date(`${d}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+
+/** The bell on a task: says whether you're reminded about it, and opens the choices. */
+function bellButton(t, row) {
+  const b = document.createElement("button");
+  b.className = `bell ${t.bell.state}`;
+  const text = t.bell.state === "on" ? "You're reminded about this" : t.bell.state === "snoozed" ? `Snoozed until ${dayName(t.bell.until)}` : "No reminders for this";
+  b.title = text;
+  b.setAttribute("aria-label", `${text}: ${t.task}`);
+  b.setAttribute("aria-expanded", "false");
+  b.onclick = () => {
+    const open = row.querySelector(".bell-menu");
+    for (const m of document.querySelectorAll(".bell-menu")) m.remove();
+    for (const x of document.querySelectorAll(".bell")) x.setAttribute("aria-expanded", "false");
+    if (open) return;
+    b.setAttribute("aria-expanded", "true");
+    const menu = document.createElement("div");
+    menu.className = "bell-menu";
+    const choices = t.bell.state === "on" ? [["tomorrow", "Snooze until tomorrow"], ["nextweek", "Snooze until Monday"], ["off", "Don't remind me"]] : t.bell.state === "snoozed" ? [["on", "Remind me again now"], ["off", "Don't remind me"]] : [["on", "Remind me about this"]];
+    for (const [action, label] of choices) {
+      const c = document.createElement("button");
+      c.className = "btn small-btn";
+      c.textContent = label;
+      c.onclick = () => setReminder(t, action);
+      menu.append(c);
+    }
+    row.querySelector(".info").append(menu);
+    menu.firstChild.focus();
+  };
+  return b;
+}
+/** "Remind them": whose address, which of their tasks, and the exact email, before anything is sent. */
+async function guestPanel(t, row) {
+  const open = row.querySelector(".guest-panel");
+  for (const m of document.querySelectorAll(".guest-panel, .bell-menu")) m.remove();
+  if (open) return;
+  let d;
+  try {
+    d = await ask(api.guestDraft, { key: t.key });
+  } catch (e) {
+    return say(e.message);
+  }
+  const first = d.owner.split(/\s+/)[0];
+  const box = document.createElement("form");
+  box.className = "guest-panel";
+  box.innerHTML = `<label>${esc(d.owner)}'s email<input class="text" type="text" inputmode="email" autocomplete="off" spellcheck="false" placeholder="name@example.com" value="${esc(d.email)}"></label>
+    <p class="meta">${d.known ? "The address you used last time." : d.email ? "Matched from the invite. Check it's right; Minitely remembers it after this." : "They weren't on the invite. Type it once and Minitely remembers it."}</p>
+    ${d.all.length > 1 ? `<div class="guest-tasks">${d.all.map((x) => `<label class="tick"><input type="checkbox" value="${esc(x.key)}"${x.key === t.key ? " checked" : ""}> ${esc(x.task)}</label>`).join("")}</div>` : ""}
+    <div class="guest-mail"><b></b><pre></pre></div>
+    <div class="del-actions"><button class="btn" type="button">Cancel</button><button class="btn primary" type="submit">Send to ${esc(first)}</button></div>`;
+  const keys = () => (d.all.length > 1 ? [...box.querySelectorAll(".guest-tasks input:checked")].map((x) => x.value) : [t.key]);
+  const send = box.querySelector("[type=submit]");
+  const show = (m) => {
+    box.querySelector(".guest-mail b").textContent = m.subject || "Pick at least one task";
+    box.querySelector("pre").textContent = m.text;
+    send.disabled = !m.text;
+  };
+  show(d);
+  for (const c of box.querySelectorAll(".guest-tasks input")) c.onchange = async () => show(await ask(api.guestDraft, { key: t.key, keys: keys() }).catch(() => d));
+  box.querySelector("[type=button]").onclick = () => box.remove();
+  box.onsubmit = async (ev) => {
+    ev.preventDefault();
+    send.disabled = true;
+    try {
+      const r = await ask(api.remindGuest, { key: t.key, keys: keys(), email: box.querySelector(".text").value });
+      say(`Reminded ${r.owner} at ${r.email}.`, true);
+      renderTasks();
+    } catch (e) {
+      say(e.message);
+      send.disabled = false;
+    }
+  };
+  row.querySelector(".info").append(box);
+  box.querySelector(".text").focus();
+}
+
+async function setReminder(t, action) {
+  try {
+    await ask(api.setTaskReminder, t.key, action);
+    renderTasks();
+  } catch (e) {
+    say(e.message);
+  }
+}
+
+async function renderTasks(auto) {
+  if (auto === "auto" && document.querySelector("#task-list .guest-panel")) return;
   const box = $("task-list");
   let list;
   try {
@@ -390,6 +487,7 @@ async function renderTasks() {
   updateTaskCounts(list);
   for (const b of document.querySelectorAll("#task-filter button")) b.setAttribute("aria-checked", String(b.dataset.v === taskFilter));
   const shown = list.filter((t) => (taskFilter === "open" ? !t.done : taskFilter === "done" ? t.done : taskFilter === "mine" ? !t.done && isMine(t) : true));
+  shown.sort((a, b) => Boolean(b.maybe) - Boolean(a.maybe)); // questions for you come first
   $("task-count").textContent = `${shown.length} of ${list.length}`;
   const doneKeys = list.filter((t) => t.done).map((t) => t.key);
   $("btn-clear-done").hidden = !doneKeys.length;
@@ -404,7 +502,7 @@ async function renderTasks() {
     }
   };
   const age = state.taskAgeDays;
-  $("task-age-note").textContent = age ? `Tasks from calls older than ${age === 365 ? "a year" : age + " days"} are hidden.` : "Showing tasks from all calls.";
+  $("task-age-note").textContent = (state.bot?.busy ? `The bot is in "${state.bot.currentTitle}". Its tasks appear here once the notes are written. ` : "") + (age ? `Tasks from calls older than ${age === 365 ? "a year" : age + " days"} are hidden.` : "Showing tasks from all calls.");
   box.innerHTML = "";
   if (!shown.length) {
     const msg = !list.length
@@ -440,8 +538,61 @@ async function renderTasks() {
     };
     const info = document.createElement("div");
     info.className = "info";
-    info.innerHTML = `<div class="title">${esc(t.task)}</div><div class="meta">${t.owner ? `<span class="pill flush${isMine(t) ? " good" : ""}">${esc(t.owner)}</span> ` : ""}${t.due ? `Due ${esc(t.due)} · ` : ""}<button class="link small from">${esc(t.title)}${t.start ? `, ${when(t.start)}` : ""}</button></div>`;
+    info.innerHTML = `<div class="title">${esc(t.task)}</div><div class="meta">${t.owner ? `<span class="pill flush${isMine(t) ? " good" : ""}">${esc(t.owner)}</span> ` : ""}${t.dueDate ? `<span class="${!t.done && dayLeft(t.dueDate) < 0 ? "overdue" : ""}">${!t.done && dayLeft(t.dueDate) < 0 ? "Overdue, was due" : "Due"} ${dayName(t.dueDate)}</span> · ` : t.due ? `Due ${esc(t.due)} · ` : ""}<button class="link small from">${esc(t.title)}${t.start ? `, ${when(t.start)}` : ""}</button></div>`;
     info.querySelector(".from").onclick = () => openNote(t.noteId);
+    if (t.theirs && !t.done) {
+      const line = document.createElement("div");
+      line.className = "meta";
+      if (t.goingAt) {
+        line.innerHTML = `<b>Reminder goes to ${esc(t.owner)} at ${clock(t.goingAt)}</b> <button class="link small">Don't send</button>`;
+        line.querySelector("button").onclick = async () => {
+          try {
+            await ask(api.dontSend, t.key);
+            renderTasks();
+          } catch (e) {
+            say(e.message);
+          }
+        };
+      } else {
+        const b = document.createElement("button");
+        b.className = "btn small-btn";
+        b.textContent = "Remind them";
+        b.setAttribute("aria-label", `Remind ${t.owner}: ${t.task}`);
+        b.onclick = () => guestPanel(t, row);
+        line.append(b);
+        if (t.reminded) line.append(`Reminded ${dayName(t.reminded)}`);
+      }
+      info.append(line);
+    }
+    if (t.maybe) {
+      const q = document.createElement("div");
+      q.className = "maybe";
+      q.innerHTML = `<div><b>Is this done?</b> On <button class="link small">${esc(t.maybe.title)}</button>, ${t.maybe.start ? new Date(t.maybe.start).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) : "an earlier day"}, ${esc(t.maybe.who || "someone")} said:</div>
+        <blockquote>${esc(t.maybe.quote)}</blockquote>
+        <div class="maybe-actions"><button class="btn small-btn primary">Yes, it's done</button><button class="btn small-btn">Not yet</button></div>`;
+      const [from, yes, no] = q.querySelectorAll("button");
+      from.onclick = () => openNote(t.maybe.noteId);
+      const answer = (fn, ...args) => async () => {
+        yes.disabled = no.disabled = true;
+        try {
+          await ask(fn, ...args);
+          renderTasks();
+        } catch (e) {
+          say(e.message);
+          yes.disabled = no.disabled = false;
+        }
+      };
+      yes.onclick = answer(api.setTaskDone, t.key, true);
+      no.onclick = answer(api.notDone, t.key);
+      info.append(q);
+    }
+    if (t.stale && !t.maybe) {
+      const ask2 = document.createElement("div");
+      ask2.className = "meta stale";
+      ask2.innerHTML = '<b>Still need to do this?</b> <button class="link small">Yes, keep it</button>';
+      ask2.querySelector("button").onclick = () => setReminder(t, "keep");
+      info.append(ask2);
+    }
     const rm = document.createElement("button");
     rm.className = "icon-btn";
     rm.title = "Remove from the list";
@@ -456,7 +607,7 @@ async function renderTasks() {
         say(e.message);
       }
     };
-    row.append(check, info, rm);
+    row.append(...[check, info, !t.done && bellButton(t, row), rm].filter(Boolean));
     box.append(row);
   }
 }
@@ -501,7 +652,61 @@ async function renderJoin() {
 }
 $("def").onclick = () => flip($("def"), (v) => ask(api.setDefaultShare, v));
 
-async function renderCalls() {
+let attendOpen = null; // the call whose "Attend for me" panel is open
+
+/** What will happen, and what the bot says in the chat, before it's switched on. */
+function attendPanel(c, row) {
+  document.querySelector(".attend-panel")?.remove();
+  attendOpen = c.eventId;
+  const overlap = calls.filter((o) => o !== c && (o.attend || (o.join && !o.declined)) && Date.parse(o.start) < Date.parse(c.end) && Date.parse(c.start) < Date.parse(o.end));
+  const other = overlap.find((o) => o.attend);
+  const clash = other
+    ? `<p class="meta"><b>"${esc(other.title)}" is at the same time</b>, and the bot is attending that one for you too. It can only be in one call at a time, so it finishes one before it goes to the other.</p>`
+    : overlap.length
+    ? `<p class="meta"><b>"${esc(overlap[0].title)}" is at the same time.</b> The bot can only be in one call, so it will be in this one.</p>`
+    : "";
+  const p = document.createElement("form");
+  p.className = "attend-panel";
+  p.innerHTML = `<div class="title">${c.attend ? "Minitely is attending this for you" : "Can't make this call?"}</div>
+    <p class="meta">Minitely joins, waits up to 15 minutes for people to turn up, and writes you a private catch-up: what was decided, what you were asked to do, and questions waiting for you. It can't speak or answer for you.</p>
+    <label class="tick"><input type="checkbox"${c.attend && !c.attendMessage ? "" : " checked"}> Tell people in the chat</label>
+    <textarea class="text" rows="2" maxlength="400" aria-label="What to say in the chat"></textarea>
+    ${clash}
+    <p class="meta">${c.share ? "Guests still get the normal notes. Only you see the catch-up." : "Only you get the notes."} Keep this PC on and awake, and someone may need to click Admit.</p>
+    <div class="del-actions"><button class="btn" type="button" data-a="close">${c.attend ? "Close" : "Cancel"}</button>${c.attend ? '<button class="btn" type="button" data-a="off">Stop attending</button>' : ""}<button class="btn primary" type="submit">${c.attend ? "Save message" : "Attend for me"}</button></div>`;
+  const tick = p.querySelector("input");
+  const text = p.querySelector("textarea");
+  text.value = c.attendMessage || `${state.firstName || "Someone on the invite"} can't make this call, so Minitely is taking notes for them.`;
+  text.hidden = !tick.checked;
+  tick.onchange = () => (text.hidden = !tick.checked);
+  const close = () => {
+    attendOpen = null;
+    p.remove();
+  };
+  const set = async (on) => {
+    try {
+      await ask(api.setAttend, { eventId: c.eventId, on, message: tick.checked ? text.value : "" });
+      close();
+      await renderCalls();
+      say(on ? `Minitely will attend "${c.title}" for you.` : `Minitely won't attend "${c.title}" for you. It still joins as usual, unless you turn off Bot joins.`, true);
+    } catch (e) {
+      say(e.message);
+    }
+  };
+  p.querySelector("[data-a=close]").onclick = close;
+  const off = p.querySelector("[data-a=off]");
+  if (off) off.onclick = () => set(false);
+  p.onsubmit = (ev) => {
+    ev.preventDefault();
+    set(true);
+  };
+  row.after(p);
+  p.scrollIntoView({ block: "nearest" });
+  p.querySelector("[type=submit]").focus({ preventScroll: true });
+}
+
+async function renderCalls(auto) {
+  if (auto === "auto" && document.querySelector(".attend-panel")) return; // don't wipe a message being typed
   const box = $("calls");
   try {
     await loadCalls();
@@ -513,11 +718,17 @@ async function renderCalls() {
   if (!calls.length) box.innerHTML = '<div class="empty">No Google Meet calls in the next 7 days.</div>';
   for (const c of calls) {
     const row = document.createElement("div");
-    row.className = "row" + (c.join && !c.declined ? "" : " dim");
+    row.className = "row" + (c.join && (!c.declined || c.attend) ? "" : " dim");
     const tag = c.taggedPrivate ? '<span class="tag">#private</span>' : c.declined ? '<span class="tag">you declined</span>' : "";
     const live = c.live ? '<span class="pill live">Happening now</span>' : "";
     row.innerHTML = `<div class="info"><div class="title">${esc(c.title)}${tag}${live}</div><div class="meta">${when(c.start)} · ${c.guests} invited</div></div>`;
-    if (c.live && !c.declined) {
+    const att = document.createElement("button");
+    att.className = "btn small-btn" + (c.attend ? " attending" : "");
+    att.textContent = c.attend ? "Attending for you" : "Attend for me";
+    att.setAttribute("aria-label", `${att.textContent}: ${c.title}`);
+    att.onclick = () => (attendOpen === c.eventId && document.querySelector(".attend-panel") ? (document.querySelector(".attend-panel").remove(), (attendOpen = null)) : attendPanel(c, row));
+    row.append(att);
+    if (c.live && (!c.declined || c.attend)) {
       const b = document.createElement("button");
       const inThis = state.bot?.busy && state.bot.currentTitle === c.title;
       b.className = inThis ? "btn" : "btn primary";
@@ -533,10 +744,11 @@ async function renderCalls() {
       return d;
     };
     row.append(
-      sw("Bot joins", makeToggle(c.join, `Bot joins ${c.title}`, (v) => ask(api.setCall, c.eventId, "join", v).then(() => row.classList.toggle("dim", !v)), c.declined)),
+      sw("Bot joins", makeToggle(c.join, `Bot joins ${c.title}`, (v) => ask(api.setCall, c.eventId, "join", v).then(() => (c.attend ? renderCalls() : row.classList.toggle("dim", !v))), c.declined && !c.attend)),
       sw("Share notes", makeToggle(c.share, `Share notes for ${c.title}`, (v) => ask(api.setCall, c.eventId, "share", v), c.taggedPrivate))
     );
     box.append(row);
+    if (attendOpen === c.eventId) attendPanel(c, row);
   }
 }
 
@@ -574,6 +786,12 @@ const BADGES = {
   improved: ["Improved with Whisper", "good"],
   "not-sent": ["Not sent", "warn"],
   interrupted: ["Interrupted", "warn"],
+  "nobody-joined": ["Nobody joined", ""],
+  "nothing-said": ["Nothing said", ""],
+};
+const EMPTY_WHY = {
+  "nobody-joined": "Nobody joined this call, so no notes were made and nobody was emailed.",
+  "nothing-said": "Minitely didn't pick up any speech in this call, so no notes were made and nobody was emailed.",
 };
 
 function noteRow(n, onOpen) {
@@ -679,7 +897,7 @@ async function showNote(id) {
   const date = n.start ? new Date(n.start).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   const summary = n.summary.length
     ? `<ul class="bullets">${n.summary.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`
-    : `<p class="meta">${n.status === "recording" ? "The call is still being recorded." : n.status === "interrupted" ? "No summary: the recording stopped early." : n.noSummary ? "No summary: add a Claude API key in Settings, or install Claude Code." : "Nothing to summarise: no speech was captured."}</p>`;
+    : `<p class="meta">${EMPTY_WHY[n.status] ? EMPTY_WHY[n.status] : n.status === "recording" ? "The call is still being recorded." : n.status === "interrupted" ? "No summary: the recording stopped early." : n.noSummary ? "No summary: add a Claude API key in Settings, or install Claude Code." : "Nothing to summarise: no speech was captured."}</p>`;
   const actions = n.actions.length
     ? `<div class="table">${n.actions.map((a) => `<div class="tr"><span class="task">${esc(a.task)}</span><span class="own">${esc(a.owner || "")}</span><span class="due">${esc(a.due || "")}</span></div>`).join("")}</div>`
     : '<p class="meta">No action points.</p>';
@@ -694,7 +912,18 @@ async function showNote(id) {
     ? `<div class="card pad"><div class="title">Sent${after}</div>
         <ul class="mail">${n.delivered.recipients.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
         <p class="meta">${n.delivered.recipients.length > 1 ? "The Doc is shared with each guest, with a PDF copy attached." : "Only you got these notes."}</p>
-        <button class="btn primary full" id="btn-open-doc">Open in Google Docs</button></div>`
+        <button class="btn primary full" id="btn-open-doc">Open in Google Docs</button></div>
+      <div class="card pad" id="send-box">
+        <div class="title">Send to someone else</div>
+        ${n.uninvited?.length ? `<p class="meta heads-up"><b>${esc(n.uninvited.join(", "))}</b> ${n.uninvited.length === 1 ? "was" : "were"} in the call but not on the invite, so ${n.uninvited.length === 1 ? "didn't" : "didn't"} get these notes.</p>` : `<p class="meta">Someone joined with the link, or missed the call? Send them the notes.</p>`}
+        <form id="send-form" class="send-form">
+          <input id="send-emails" type="text" inputmode="email" autocomplete="off" spellcheck="false" placeholder="name@example.com" aria-label="Email addresses to send the notes to">
+          <button class="btn primary" id="send-go" type="submit">Send</button>
+        </form>
+        <p class="meta fine-print">They get the same email and PDF the guests got, and can open the Doc. Separate several addresses with commas.</p>
+      </div>`
+    : EMPTY_WHY[n.status]
+    ? `<div class="card pad"><div class="title">${BADGES[n.status][0]}</div><p class="meta">${EMPTY_WHY[n.status]}</p></div>`
     : `<div class="card pad"><div class="title">${n.status === "recording" ? "Still recording" : n.status === "interrupted" ? "Interrupted" : "Not sent"}</div><p class="meta">${n.status === "recording" ? "Notes go out a few minutes after the call ends." : n.status === "interrupted" ? "Minitely was closed or the PC went to sleep during this call, so no notes went out." : "Something stopped these notes going out, for example no internet at the time."}</p></div>`;
   const whisper = n.whisper
     ? `<div class="card pad good-card"><div class="title">Improved with Whisper</div><p class="meta">The call audio was transcribed on this PC. Same Doc, same link, now with an accurate transcript.</p></div>`
@@ -708,11 +937,12 @@ async function showNote(id) {
       <div class="meta">Google Doc · ${esc(n.title)}</div>
       <h3>${esc(n.title)}</h3>
       <div class="meta">${esc(date)}${n.speakers.length ? " · Speakers: " + esc(n.speakers.join(", ")) : ""}</div>
+      ${catchupHtml(n)}
       <h4>Summary</h4>${summary}
       <h4>Action points</h4>${actions}
       <h4>Transcript</h4>${transcript}
     </article>
-    <div class="aside-col">${sent}${whisper}${ended}
+    <div class="aside-col">${sent}<div id="guest-auto"></div>${whisper}${ended}
       <div class="card pad small-print"><b>Private call?</b> Turn off Share notes on Home, or put #private in the calendar event, and only you get the notes.</div>
       ${n.status === "recording" ? "" : `<div class="card pad danger-zone" id="del-box">
         <button class="btn danger-ghost full" id="btn-del-note">Delete this note</button>
@@ -721,8 +951,84 @@ async function showNote(id) {
   </div>`;
   const open = $("btn-open-doc");
   if (open) open.onclick = () => api.openDoc(n.delivered.docUrl);
+  renderGuestAuto(n.id);
+  const again = $("btn-catchup");
+  if (again)
+    again.onclick = async () => {
+      again.disabled = true;
+      again.textContent = "Writing it…";
+      try {
+        await ask(api.retryCatchup, n.id);
+        if (openId === n.id) showNote(n.id);
+      } catch (e) {
+        say(e.message);
+        again.disabled = false;
+        again.textContent = "Try again";
+      }
+    };
   const del = $("btn-del-note");
   if (del) del.onclick = () => confirmDelete(n);
+  const form = $("send-form");
+  if (form)
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const emails = $("send-emails").value.trim();
+      if (!emails) return $("send-emails").focus();
+      $("send-go").disabled = true;
+      $("send-go").textContent = "Sending…";
+      try {
+        const r = await ask(api.sendNoteTo, n.id, emails);
+        say(`Sent the notes to ${r.sent.join(", ")}.${r.failed.length ? ` Couldn't send to ${r.failed.join(", ")}.` : ""}`, !r.failed.length);
+        showNote(n.id);
+      } catch (e) {
+        say(e.message);
+        $("send-go").disabled = false;
+        $("send-go").textContent = "Send";
+      }
+    };
+}
+
+/** "Remind them automatically" on a call's note: off unless you switch it on, with addresses you've checked. */
+async function renderGuestAuto(id, data) {
+  let g;
+  try {
+    g = data || (await ask(api.guestAuto, id));
+  } catch {
+    return;
+  }
+  const box = $("guest-auto");
+  if (!box || openId !== id || !g.people.length || !g.allowed) return;
+  const dated = g.people.reduce((n, p) => n + p.dated, 0);
+  const undated = g.people.reduce((n, p) => n + p.tasks - p.dated, 0);
+  box.innerHTML = `<form class="card pad">
+    <div class="title">Remind them automatically <span class="pill flush${g.on ? " good" : ""}">${g.on ? "On" : "Off"}</span></div>
+    <p class="meta">Emails each person their own tasks the day before the deadline and on the day, around 2 PM. You're told first, at least 2 hours before, so you can stop it.</p>
+    ${g.people.map((p) => `<label class="guest-row">${esc(p.name)} <span class="meta">${p.dated ? plural(p.dated, "task", "tasks") + " with a deadline" : "no deadlines"}</span><input class="text" data-who="${esc(p.who)}" type="text" inputmode="email" autocomplete="off" spellcheck="false" placeholder="name@example.com" value="${esc(p.email)}"${g.on ? " disabled" : ""}></label>`).join("")}
+    ${undated ? `<p class="meta">${plural(undated, "task has", "tasks have")} no deadline, so ${undated === 1 ? "it's" : "they're"} never sent automatically. Use Remind them on the Tasks page.</p>` : ""}
+    ${g.late ? '<p class="meta"><b>Your own reminder time is too late in the day</b> to warn you first. Set it before 6 PM in Settings for these to go out.</p>' : ""}
+    <button class="btn full${g.on ? "" : " primary"}" type="submit"${!g.on && !dated ? " disabled" : ""}>${g.on ? "Turn off" : "These are right, turn on"}</button></form>`;
+  box.querySelector("form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const people = Object.fromEntries([...box.querySelectorAll("input")].map((i) => [i.dataset.who, i.value]));
+    try {
+      renderGuestAuto(id, await ask(api.setGuestAuto, { id, on: !g.on, people }));
+      say(g.on ? "Off. Nobody will be emailed automatically about this call." : "On. You'll be told before anything is sent.", true);
+    } catch (e) {
+      say(e.message);
+    }
+  };
+}
+
+/** The private catch-up for a call the bot attended for you. Only ever shown here. */
+function catchupHtml(n) {
+  const c = n.catchup;
+  if (!c) return "";
+  const top = '<div class="catchup"><div class="title">Your catch-up <span class="pill flush">Only you see this</span></div>';
+  if (c.failed) return `${top}<p class="meta">Minitely attended for you, but couldn't write the catch-up. The notes below are complete.</p><button class="btn small-btn" id="btn-catchup">Try again</button></div>`;
+  const said = (x) => `<blockquote>${esc(x.quote)}<cite>${esc(x.who || "Someone")}, ${mmss(x.at)}</cite></blockquote>`;
+  const part = (title, list, line) => (list.length ? `<h4>${title}</h4><ul>${list.map((x) => `<li>${line ? esc(x.text) : ""}${said(x)}</li>`).join("")}</ul>` : "");
+  const none = !c.asked.length && !c.questions.length && !c.mentions.length;
+  return `${top}${none ? '<p class="meta">Nobody asked you for anything or mentioned you by name.</p>' : ""}${part("Waiting for your answer", c.questions, true)}${part("What you were asked to do", c.asked, true)}${part("What was decided", c.decided, true)}${part("Where you came up", c.mentions, false)}</div>`;
 }
 
 function confirmDelete(n) {
@@ -794,11 +1100,52 @@ function renderSettings() {
   setToggle($("set-awake"), state.keepAwake);
   setToggle($("set-chat"), state.announceInChat);
   setToggle($("set-notify"), state.notify);
+  renderReminders();
   for (const b of document.querySelectorAll("#set-task-age button")) b.setAttribute("aria-checked", String(Number(b.dataset.v) === state.taskAgeDays));
   renderKey();
   renderBot();
   renderWhisper();
 }
+
+function renderReminders() {
+  const r = state.reminders;
+  setToggle($("rem-on"), r.on);
+  for (const el of document.querySelectorAll(".rem-opt")) el.hidden = !r.on;
+  for (const id of ["every", "via"]) for (const b of document.querySelectorAll(`#rem-${id} button`)) b.setAttribute("aria-checked", String(b.dataset.v === r[id]));
+  $("rem-day").hidden = r.every !== "weekly";
+  $("rem-day").value = String(r.weekday);
+  if (document.activeElement !== $("rem-time")) $("rem-time").value = r.time;
+  $("rem-next").textContent = !r.on
+    ? "Off. Your tasks still show on the Tasks page."
+    : !state.firstName
+    ? "Add your name above, so Minitely knows which tasks are yours."
+    : r.next
+    ? `Next one: ${when(r.next)}. Tick a task off to stop its reminders.`
+    : "Nothing to remind you about right now.";
+}
+async function saveReminders(patch) {
+  try {
+    state.reminders = await ask(api.setReminders, patch);
+    say("");
+  } catch (e) {
+    say(e.message);
+  }
+  renderReminders();
+}
+$("rem-on").onclick = () => saveReminders({ on: !state.reminders.on });
+for (const id of ["every", "via"]) for (const b of document.querySelectorAll(`#rem-${id} button`)) b.onclick = () => saveReminders({ [id]: b.dataset.v });
+$("rem-day").onchange = () => saveReminders({ weekday: Number($("rem-day").value) });
+$("rem-time").onchange = () => $("rem-time").value && saveReminders({ time: $("rem-time").value });
+$("rem-now").onclick = async () => {
+  $("rem-now").disabled = true;
+  try {
+    const r = await ask(api.remindNow);
+    say(`Sent a reminder about ${plural(r.count, "task", "tasks")}${r.via === "desktop" ? "" : " to your email"}${r.via === "both" ? " and desktop" : ""}.`, true);
+  } catch (e) {
+    say(e.message);
+  }
+  $("rem-now").disabled = false;
+};
 
 $("set-invite").onclick = () => flip($("set-invite"), (v) => ask(api.setPref, "autoInvite", v));
 $("set-boot").onclick = () => flip($("set-boot"), (v) => ask(api.setPref, "startWithWindows", v));
@@ -914,13 +1261,24 @@ $("name-form").onsubmit = async (e) => {
 // ---- Keeping it current ----
 function refreshPage() {
   if (page === "home") renderHome();
-  if (page === "calls") renderCalls();
+  if (page === "calls") renderCalls("auto");
   if (page === "join") renderJoin();
   if (page === "live") renderLive();
   if (page === "notes") renderNotes();
-  if (page === "tasks") renderTasks();
+  if (page === "tasks") renderTasks("auto");
 }
-api.onGoto((p) => inApp() && go(p));
+// A call's notes were just saved or improved: show its tasks straight away, whatever page is open.
+api.onNotes(() => {
+  if (!inApp()) return;
+  updateTaskCounts();
+  if (page === "notes" && $("send-emails")?.value) return; // don't wipe an address being typed
+  if (["home", "notes", "tasks"].includes(page)) refreshPage();
+});
+api.onGoto((p) => {
+  if (!inApp()) return;
+  if (p.startsWith("note:")) return openNote(p.slice(5));
+  go(p);
+});
 
 const inApp = () => !$("v-app").hidden;
 
@@ -930,6 +1288,7 @@ api.onChanged(async () => {
   if (!inApp()) return;
   renderShell();
   if (page === "home") renderHello();
+  if (page === "tasks") renderTasks("auto");
   if (wasBusy !== state.bot?.busy) refreshPage();
 });
 
@@ -938,7 +1297,8 @@ setInterval(async () => {
   if (!inApp()) return;
   state = await ask(api.state);
   renderShell();
-  if (["home", "calls", "join"].includes(page)) refreshPage();
+  updateTaskCounts();
+  if (["home", "calls", "join", "tasks"].includes(page)) refreshPage();
 }, 60e3);
 setInterval(() => {
   if (inApp() && page === "live") renderLive();

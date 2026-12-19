@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { MEETINGS_DIR } from "./config.js";
+import { isDay, parseDue } from "./reminders.js";
 
 const ID = /^[a-z0-9-]+$/; // file names are built by pipeline.js from a date and a slug
 
@@ -12,10 +13,83 @@ function load(id) {
   return { file, data: JSON.parse(fs.readFileSync(file, "utf8")) };
 }
 
+const distinctWords = (entries) => new Set((entries || []).flatMap((e) => String(e?.text || "").toLowerCase().match(/[\p{L}\p{N}']+/gu) || [])).size;
+
+/**
+ * Did Whisper really hear the call? On silent audio it makes up repeated filler
+ * ("Thank you. Thank you."), so compare different words, not the total.
+ */
+export function whisperHeard(entries, captions) {
+  const heard = distinctWords(entries);
+  return heard >= 15 && heard >= distinctWords(captions) * 0.4;
+}
+
+/** True only when the Whisper pass actually replaced the notes (it heard the call). */
+export function whisperUsed(d) {
+  return Boolean(d.whisper?.updatedAt && !d.whisper.skipped && d.whisper.notes && whisperHeard(d.whisper.entries, d.recording?.entries));
+}
+
+/** The second pass may reword tasks, but it never removes all of them. */
+export function keepTasks(better, quick) {
+  return better.action_points?.length || !quick?.action_points?.length ? better : { ...better, action_points: quick.action_points };
+}
+
+function nameWords(name) {
+  return String(name || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+}
+
+/**
+ * People who spoke in the call but aren't on the invite (so they got no notes).
+ * Meet only gives the bot names, not emails, so a speaker counts as invited when a
+ * word of their name appears in one of the invited email addresses (Dana -> dana.lee@...).
+ */
+export function uninvitedSpeakers(d, botName = "Minitely") {
+  const handles = [...(d.meeting?.attendees || []), d.meeting?.organizer, ...(d.delivered?.recipients || [])]
+    .filter(Boolean)
+    .map((e) => String(e).toLowerCase().split("@")[0].replace(/[^a-z]/g, ""));
+  const speakers = [...new Set((d.recording?.entries || []).map((e) => e.speaker).filter(Boolean))];
+  return speakers.filter((s) => {
+    if (/^(you|someone|unknown|unknown speaker)$/i.test(s.trim())) return false;
+    if (s.trim().toLowerCase() === String(botName).toLowerCase() || /note ?taker|minitely/i.test(s)) return false;
+    const words = nameWords(s);
+    return words.length > 0 && !words.some((w) => handles.some((h) => h.includes(w)));
+  });
+}
+
+/** What's needed to send a delivered note to more people. */
+export function deliveryInfo(id) {
+  const { data: d } = load(id);
+  if (!d.delivered?.docId) throw new Error("These notes haven't been sent yet, so there's no Doc to share.");
+  return {
+    meeting: d.meeting,
+    notes: (whisperUsed(d) && keepTasks(d.whisper.notes, d.notes)) || d.notes,
+    docId: d.delivered.docId,
+    docUrl: d.delivered.docUrl,
+    recipients: d.delivered.recipients || [],
+  };
+}
+
+/** Remember extra people the notes were sent to after the call. */
+export function addRecipients(id, emails) {
+  const { file, data: d } = load(id);
+  const all = new Set((d.delivered.recipients || []).map((e) => e.toLowerCase()));
+  for (const e of emails) all.add(e.toLowerCase());
+  d.delivered.recipients = [...all];
+  d.delivered.extra = [...new Set([...(d.delivered.extra || []), ...emails])];
+  fs.writeFileSync(file, JSON.stringify(d, null, 2));
+  return d.delivered.recipients;
+}
+
 /** liveTitle: the call the bot is in right now, if any. Unfinished files from other calls were interrupted. */
 function statusOf(d, liveTitle) {
   if (d.recording?.partial || (!d.recording && !d.delivered)) return liveTitle && d.meeting?.title === liveTitle ? "recording" : "interrupted";
-  if (d.delivered?.docUrl) return d.whisper?.updatedAt ? "improved" : "sent";
+  if (d.delivered?.docUrl) return whisperUsed(d) ? "improved" : "sent";
+  if (d.skipped) return d.skipped;
   return "not-sent";
 }
 
@@ -51,8 +125,8 @@ export function listNotes(liveTitle = null, limit = 50) {
 /** One call's notes, the better (Whisper) version when there is one. */
 export function readNote(id, liveTitle = null) {
   const { data: d } = load(id);
-  const improved = Boolean(d.whisper?.updatedAt);
-  const notes = (improved && d.whisper.notes) || d.notes || null;
+  const improved = whisperUsed(d);
+  const notes = (improved && keepTasks(d.whisper.notes, d.notes)) || d.notes || null;
   const entries = (improved && d.whisper.entries?.length ? d.whisper.entries : d.recording?.entries) || [];
   const speakers = [...new Set(entries.map((e) => e.speaker).filter(Boolean))];
   return {
@@ -61,7 +135,10 @@ export function readNote(id, liveTitle = null) {
     start: d.meeting?.start,
     status: statusOf(d, liveTitle),
     private: Boolean(d.meeting?.private),
+    eventId: d.meeting?.eventId || null,
+    invited: d.meeting?.attendees || [],
     speakers,
+    uninvited: d.delivered && !d.meeting?.private ? uninvitedSpeakers(d) : [],
     summary: notes?.summary || [],
     actions: notes?.action_points || [],
     noSummary: Boolean(notes?.noKey),
@@ -69,7 +146,8 @@ export function readNote(id, liveTitle = null) {
     startedAt: d.recording?.joinedAt || null,
     leftAt: d.recording?.leftAt || null,
     endReason: d.recording?.endReason || null,
-    delivered: d.delivered ? { docUrl: d.delivered.docUrl, recipients: d.delivered.recipients || [], at: d.delivered.at } : null,
+    catchup: d.catchup || null,
+    delivered: d.delivered ? { docUrl: d.delivered.docUrl, recipients: d.delivered.recipients || [], extra: d.delivered.extra || [], at: d.delivered.at } : null,
     whisper: improved ? { at: d.whisper.updatedAt, minutes: d.whisper.minutes } : null,
   };
 }
@@ -100,7 +178,7 @@ export function listTasks(done = {}, hidden = {}, maxAgeDays = 0) {
       if (!a?.task) continue;
       const key = taskKey(n.id, a.task);
       if (hidden[key]) continue;
-      out.push({ key, task: a.task, owner: a.owner || "", due: a.due || "", noteId: n.id, title: n.title, start: n.start, done: Boolean(done[key]) });
+      out.push({ key, task: a.task, owner: a.owner || "", due: a.due || "", dueDate: isDay(a.due_date) ? a.due_date : parseDue(a.due, n.start), docUrl: n.docUrl, noteId: n.id, title: n.title, start: n.start, done: Boolean(done[key]) });
     }
   }
   return out;

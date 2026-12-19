@@ -47,6 +47,8 @@ export const config = {
   aloneLeaveSeconds: num(process.env.ALONE_LEAVE_SECONDS, 60),
   // ...but before the call's scheduled end, wait this long (someone's network may have dropped).
   aloneLeaveSecondsEarly: num(process.env.ALONE_LEAVE_SECONDS_EARLY, 300),
+  // "Attend for me": wait this long for the first person to turn up.
+  attendWaitSeconds: num(process.env.ATTEND_WAIT_SECONDS, 900),
   // Leave if nobody has spoken for this many minutes (safety net).
   silenceLeaveMinutes: num(process.env.SILENCE_LEAVE_MINUTES, 10),
   // Hard cap on how long the bot stays in one call.

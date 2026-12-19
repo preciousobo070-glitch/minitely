@@ -1,6 +1,6 @@
 // Minitely desktop app: window, tray icon, Google sign-in, setup and the control screen.
 // The note-taking itself lives in ../engine (calendar watcher, Meet bot, Whisper, notes, delivery).
-import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage, powerSaveBlocker, nativeTheme, Notification } from "electron";
+import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage, powerSaveBlocker, nativeTheme, Notification, powerMonitor } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,8 +122,8 @@ async function learnFirstName() {
 const cleanName = (s) => String(s || "").replace(/[<>]/g, "").trim().slice(0, 30);
 
 /** Desktop notifications for the moments that matter. Clicking one opens the right page. */
-function notify(title, body, page) {
-  if (!(prefs().notify ?? true) || !Notification.isSupported()) return;
+function notify(title, body, page, always = false) {
+  if (!(always || (prefs().notify ?? true)) || !Notification.isSupported()) return;
   const n = new Notification({ title, body, icon: ICON, silent: false });
   n.on("click", () => {
     showWindow();
@@ -138,10 +138,30 @@ function listenForMoments() {
   const ev = engine.events.events;
   if (!app.isPackaged) globalThis.minitelyDev = { events: ev }; // lets the developer fire test notifications
   const current = () => watcher?.status().currentTitle || "your call";
-  ev.on("waiting", () => notify("The bot is waiting to be let in", `Click Admit in "${current()}" so it can take notes.`, "live"));
-  ev.on("joined", () => notify("Minitely is in the call", `Taking notes in "${current()}".`, "live"));
-  ev.on("sent", (e) => notify("Your notes are ready", `"${e.title}" went to ${e.people === 1 ? "you" : `${e.people} people`}.`, "notes"));
-  ev.on("failed", (e) => notify(`Minitely couldn't take notes in "${e.title}"`, e.error, "home"));
+  for (const name of ["sent", "empty", "improved"]) ev.on(name, () => win?.webContents.send("minitely:notes"));
+  const attending = () => Boolean(watcher?.status().attending);
+  ev.on("waiting", () => notify("The bot is waiting to be let in", attending() ? `It's attending "${current()}" for you. Ask someone in the call to click Admit.` : `Click Admit in "${current()}" so it can take notes.`, "live"));
+  ev.on("joined", () => notify(attending() ? "Minitely is attending for you" : "Minitely is in the call", `Taking notes in "${current()}".`, "live"));
+  ev.on("switching", (e) => notify(`Leaving "${e.from}"`, `Minitely is going to attend "${e.to}" for you. You'll get the notes from "${e.from}" up to here.`, "home"));
+  // You're not there to notice, so these also go to your own email.
+  const tellByEmail = (subject, text) =>
+    engine.deliver.notifyOwner({ auth, subject, html: `<p>${text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c])}</p>` }).catch((e) => console.log("[attend] couldn't email you:", e.message));
+  ev.on("sent", (e) => {
+    if (e.id) engine.settings.setPrefs({ finishedQueue: { ...(prefs().finishedQueue || {}), [e.id]: 0 } });
+    setTimeout(runFinished, 2e3);
+  });
+  ev.on("sent", (e) => {
+    const went = `"${e.title}" went to ${e.people === 1 ? "you" : `${e.people} people`}.`;
+    const missed = e.uninvited || [];
+    if (e.attend) return notify("Your catch-up is ready", `What you missed in "${e.title}".`, `note:${e.id}`);
+    if (!missed.length) return notify("Your notes are ready", went, e.id ? `note:${e.id}` : "notes");
+    const who = missed.length === 1 ? missed[0] : missed.length === 2 ? missed.join(" and ") : `${missed[0]} and ${missed.length - 1} others`;
+    notify("Your notes are ready", `${went} ${who} wasn't on the invite, so didn't get them. Click to send.`, `note:${e.id}`);
+  });
+  ev.on("empty", (e) => e.attend && tellByEmail(`${e.reason === "nobody-joined" ? "Nobody joined" : "Nothing was said in"} "${e.title}"`, `Minitely attended "${e.title}" for you. ${e.reason === "nobody-joined" ? "Nobody else joined while it waited" : "People joined, but nothing was said"}, so there are no notes.`));
+  ev.on("failed", (e) => e.attend && tellByEmail(`Minitely couldn't attend "${e.title}" for you`, `Minitely couldn't attend "${e.title}" for you: ${e.error}. You may want to ask someone in the call for notes.`));
+  ev.on("empty", (e) => notify(e.reason === "nobody-joined" ? "Nobody joined the call" : "Nothing was said in the call", `No notes were made or sent for "${e.title}".`, `note:${e.id}`));
+  ev.on("failed", (e) => notify(`Minitely couldn't ${e.attend ? "attend" : "take notes in"} "${e.title}"`, e.error, "home"));
 }
 
 /** Load the signed-in account into the engine and start the bot. */
@@ -202,6 +222,212 @@ async function runInvites() {
   } catch (e) {
     console.log("[invite] failed:", e.message);
   }
+}
+
+// ---- Task reminders (the rules are in engine/reminders.js) ----
+const reminderCfg = () => ({ ...engine.reminders.DEFAULTS, ...(prefs().reminders || {}) });
+const allTasks = () => engine.notes.listTasks(prefs().tasksDone || {}, prefs().tasksHidden || {}, prefs().taskAgeDays ?? 90);
+const reminderInput = (last) => ({ now: new Date(), cfg: reminderCfg(), tasks: allTasks(), rules: prefs().taskReminders || {}, firstName: prefs().firstName, last });
+
+async function sendReminder(channel, r) {
+  const { title, body, subject, html } = engine.reminders.compose(r, { rules: prefs().taskReminders || {}, name: prefs().firstName });
+  if (channel === "desktop") notify(title, body, "tasks", true);
+  else await engine.deliver.notifyOwner({ auth, subject, html });
+  console.log(`[reminder] ${channel}: ${title}`);
+}
+
+let reminding = false;
+let emailRetryAt = 0;
+/** Every minute, and when the PC wakes: send whatever is due. Each channel keeps its own place, so an email waits for the internet. */
+async function runReminders() {
+  if (reminding || !auth || !prefs().setupDone) return;
+  reminding = true;
+  try {
+    for (const channel of ["desktop", "email"]) {
+      const cfg = reminderCfg();
+      const saved = prefs().reminderLast || {};
+      const mark = (day) => engine.settings.setPrefs({ reminderLast: { ...(prefs().reminderLast || {}), [channel]: day } });
+      if (!saved[channel]) {
+        mark(engine.reminders.baseline(new Date(), cfg));
+        continue;
+      }
+      const input = reminderInput(saved[channel]);
+      if (!cfg.on) input.tasks = []; // still warn about emails going to other people
+      const r = engine.reminders.dueNow(input);
+      if (!r) continue;
+      const plan = r.day === engine.reminders.ymd(new Date()) ? guestPlan() : null;
+      if (plan) r.guests = plan;
+      if ((!r.tasks && !plan) || (cfg.via !== "both" && cfg.via !== channel)) {
+        mark(r.day);
+        continue;
+      }
+      if (channel === "email" && Date.now() < emailRetryAt) continue;
+      try {
+        await sendReminder(channel, r);
+        mark(r.day);
+        // Only what you've been warned about can go out.
+        if (plan) engine.settings.setPrefs({ guestPlan: { day: r.day, at: plan.at, keys: plan.list.map((g) => g.task.key) } });
+      } catch (e) {
+        emailRetryAt = Date.now() + 5 * 60e3;
+        console.log("[reminder] email didn't go out, trying again in 5 minutes:", e.message);
+      }
+    }
+    await runGuests();
+  } catch (e) {
+    console.log("[reminder] failed:", e.message);
+  } finally {
+    reminding = false;
+  }
+}
+
+// ---- "Is this done?": did this call mention a finished task? (engine/finished.js) ----
+let checkingFinished = false;
+let finishedRetryAt = 0;
+/** Goes through calls waiting to be checked. Kept in settings, so closing the app doesn't lose one. */
+async function runFinished() {
+  if (checkingFinished || Date.now() < finishedRetryAt) return;
+  checkingFinished = true;
+  const queue = () => prefs().finishedQueue || {};
+  const drop = (id) => {
+    const { [id]: _gone, ...left } = queue();
+    engine.settings.setPrefs({ finishedQueue: left });
+  };
+  try {
+    for (const id of Object.keys(queue())) {
+      let note;
+      try {
+        note = engine.notes.readNote(id);
+      } catch {
+        drop(id); // deleted since
+        continue;
+      }
+      if (note.noSummary) {
+        drop(id); // no Claude set up, so there's nobody to ask
+        continue;
+      }
+      try {
+        const tasks = engine.finished.earlierTasks(allTasks(), note);
+        const found = await engine.finished.findFinished({ title: note.title, start: note.start, entries: note.transcript, tasks });
+        // You may have ticked some off while Claude was reading.
+        const open = new Set(allTasks().filter((t) => !t.done).map((t) => t.key));
+        const ask = found.filter((f) => open.has(f.key));
+        if (ask.length) {
+          const add = Object.fromEntries(ask.map(({ key, who, quote }) => [key, { who, quote, noteId: id, title: note.title, start: note.start }]));
+          engine.settings.setPrefs({ maybeDone: { ...(prefs().maybeDone || {}), ...add } });
+          const first = tasks.find((t) => t.key === ask[0].key);
+          notify(ask.length === 1 ? "Is this done?" : `Are these ${ask.length} tasks done?`, `${first.task}. ${ask[0].who} mentioned it on "${note.title}".`.slice(0, 220), "tasks");
+          win?.webContents.send("minitely:notes");
+        }
+        console.log(`[finished] "${note.title}": checked ${tasks.length} open task(s), asking about ${ask.length}`);
+        drop(id);
+      } catch (e) {
+        const tries = (queue()[id] || 0) + 1;
+        if (tries >= 5) drop(id);
+        else engine.settings.setPrefs({ finishedQueue: { ...queue(), [id]: tries } });
+        finishedRetryAt = Date.now() + 10 * 60e3;
+        console.log(`[finished] couldn't check "${note.title}" (try ${tries} of 5): ${e.message}`);
+        return;
+      }
+    }
+  } finally {
+    checkingFinished = false;
+  }
+}
+
+// ---- Reminding other people (the rules are in engine/guests.js) ----
+const guestInput = () => {
+  const p = prefs();
+  const ok = new Map();
+  return {
+    now: new Date(),
+    tasks: allTasks().filter((t) => !p.maybeDone?.[t.key]), // waiting for your "Is this done?" answer
+    people: p.people || {},
+    sent: p.guestSent || {},
+    firstName: p.firstName,
+    allowed: (id) => {
+      if (!ok.has(id)) ok.set(id, Boolean(p.remindGuests?.[id]) && canAutoRemind(engine.notes.readNote(id)));
+      return ok.get(id);
+    },
+  };
+};
+const canAutoRemind = (n) => !n.private && engine.settings.shouldShare({ private: n.private, eventId: n.eventId });
+
+/** Today's emails to other people, to put in your own reminder. Keeps the time you were first told. */
+function guestPlan() {
+  const list = engine.guests.dueGuests(guestInput());
+  const now = new Date();
+  const old = prefs().guestPlan;
+  if (old?.day === engine.reminders.ymd(now)) {
+    const left = list.filter((g) => old.keys.includes(g.task.key));
+    return left.length && new Date(old.at) > now ? { at: old.at, list: left } : null;
+  }
+  const at = engine.guests.sendTime(now);
+  return at && list.length ? { at: at.toISOString(), list } : null;
+}
+
+const guestBusy = new Set();
+async function emailGuest(email, tasks) {
+  const today = engine.reminders.ymd(new Date());
+  if (guestBusy.has(email) || prefs().guestSent?.[email] === today) throw new Error("You've already reminded this person today. One a day is the limit, so it doesn't annoy them.");
+  guestBusy.add(email);
+  const { subject, html } = engine.guests.composeGuest({ tasks, from: prefs().firstName, ownerEmail: config.ownerEmail });
+  const before = { guestSent: prefs().guestSent || {}, guestLog: prefs().guestLog || {} };
+  // Written down first: if the answer from Google gets lost, better no second email than two.
+  engine.settings.setPrefs({
+    guestSent: { ...before.guestSent, [email]: today },
+    guestLog: { ...before.guestLog, ...Object.fromEntries(tasks.map((t) => [t.key, today])) },
+  });
+  try {
+    await engine.deliver.emailPerson({ auth, to: email, subject, html });
+    console.log(`[guests] reminded ${email} about ${tasks.length} task(s)`);
+  } catch (e) {
+    const neverSent = Boolean(e.response) || ["ENOTFOUND", "ECONNREFUSED", "EAI_AGAIN", "ENETUNREACH"].includes(e.code) || /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH/.test(e.message);
+    if (neverSent) engine.settings.setPrefs(before);
+    throw neverSent ? e : new Error("Lost the connection while sending. It may have gone out, so check your Sent mail.");
+  } finally {
+    guestBusy.delete(email);
+  }
+}
+
+let guestRetryAt = 0;
+async function runGuests() {
+  if (Date.now() < guestRetryAt) return;
+  const out = engine.guests.guestsToSend({ plan: prefs().guestPlan, ...guestInput() });
+  for (const { email, tasks } of out) {
+    try {
+      await emailGuest(email, tasks);
+      notify(`Reminded ${tasks[0].owner}`, tasks.map((t) => t.task).join(". ").slice(0, 200), "tasks", true);
+    } catch (e) {
+      guestRetryAt = Date.now() + 5 * 60e3;
+      console.log("[guests] didn't send, trying again in 5 minutes:", e.message);
+    }
+  }
+  if (out.length) win?.webContents.send("minitely:notes");
+}
+
+/** One person's open tasks, their address, and the email as it would go out. */
+function guestDraft({ key, keys, email } = {}) {
+  const p = prefs();
+  const open = allTasks().filter((t) => !t.done);
+  const task = open.find((t) => t.key === String(key));
+  if (!task || !engine.guests.isTheirs(task, p.firstName)) throw new Error("That task isn't there any more.");
+  const who = engine.guests.personKey(task.owner);
+  const all = open.filter((t) => engine.guests.personKey(t.owner) === who);
+  const want = Array.isArray(keys) ? keys.map(String) : [task.key];
+  const tasks = all.filter((t) => want.includes(t.key));
+  const known = p.people?.[who] || "";
+  const to = email === undefined ? known || engine.guests.guessEmail(task.owner, engine.notes.readNote(task.noteId).invited, [config.ownerEmail, p.botEmail]) : String(email).trim().toLowerCase();
+  const mail = tasks.length ? engine.guests.composeGuest({ tasks, from: p.firstName, ownerEmail: config.ownerEmail }) : null;
+  return { who, owner: task.owner, email: to, known: Boolean(known), all: all.map((t) => ({ key: t.key, task: t.task })), tasks, subject: mail?.subject || "", text: mail?.text || "" };
+}
+
+/** What Settings shows: the choices, and when the next one goes out. */
+function reminderState() {
+  const cfg = reminderCfg();
+  const saved = prefs().reminderLast || {};
+  const last = saved[cfg.via === "email" ? "email" : "desktop"] || engine.reminders.baseline(new Date(), cfg);
+  const next = cfg.on ? engine.reminders.nextAt(reminderInput(last)) : null;
+  return { ...cfg, next: next ? next.toISOString() : null };
 }
 
 // ---- Automatic updates (installed app only), from the GitHub releases ----
@@ -349,6 +575,7 @@ handle("state", async () => {
     keepAwake: p.keepAwake ?? true,
     notify: p.notify ?? true,
     taskAgeDays: p.taskAgeDays ?? 90,
+    reminders: reminderState(),
     announceInChat: p.announceInChat ?? true,
     theme: p.theme || "system",
     paused: Boolean(p.paused),
@@ -398,6 +625,9 @@ handle("calls", async (fresh) => {
     eventId: m.eventId,
     title: m.title,
     start: m.start,
+    end: m.end,
+    attend: engine.settings.shouldAttend(m, s),
+    attendMessage: engine.settings.attendMessage(m, s),
     guests: m.attendees.length,
     declined: m.declined,
     taggedPrivate: m.private,
@@ -434,7 +664,114 @@ handle("recent", async () => engine.dashboard.recentNotes());
 const liveTitle = () => (watcher?.status().busy ? watcher.status().currentTitle : null);
 handle("notes", async () => engine.notes.listNotes(liveTitle()));
 handle("ask", async (question) => engine.ask.askMeetings(String(question || "")));
-handle("tasks", async () => engine.notes.listTasks(prefs().tasksDone || {}, prefs().tasksHidden || {}, prefs().taskAgeDays ?? 90));
+handle("tasks", async () => {
+  const p = prefs();
+  const rules = p.taskReminders || {};
+  const plan = p.guestPlan?.day === engine.reminders.ymd(new Date()) && new Date(p.guestPlan.at) > new Date() ? p.guestPlan : null;
+  const going = plan ? engine.guests.dueGuests(guestInput()).map((g) => g.task.key).filter((k) => plan.keys.includes(k)) : [];
+  return allTasks().map((t) => ({ ...t, maybe: (!t.done && p.maybeDone?.[t.key]) || null, theirs: engine.guests.isTheirs(t, p.firstName), reminded: p.guestLog?.[t.key] || null, goingAt: going.includes(t.key) ? plan.at : null, bell: engine.reminders.bellOf(t, rules[t.key], p.firstName), stale: engine.reminders.isStale(t, rules[t.key]) }));
+});
+handle("guestDraft", async (arg) => {
+  const { tasks, ...d } = guestDraft(arg);
+  return d;
+});
+handle("remindGuest", async (arg = {}) => {
+  if (!auth) throw new Error("Sign in with Google first.");
+  const d = guestDraft(arg);
+  if (!engine.guests.EMAIL.test(d.email)) throw new Error(`Check ${d.owner}'s email address.`);
+  if (d.email === config.ownerEmail.toLowerCase()) throw new Error("That's your own address.");
+  if (!d.tasks.length) throw new Error("Pick at least one task.");
+  await emailGuest(d.email, d.tasks);
+  engine.settings.setPrefs({ people: { ...(prefs().people || {}), [d.who]: d.email } });
+  return { owner: d.owner, email: d.email };
+});
+handle("notDone", async (key) => {
+  const { [String(key)]: _gone, ...left } = prefs().maybeDone || {};
+  engine.settings.setPrefs({ maybeDone: left });
+  return true;
+});
+handle("dontSend", async (key) => {
+  const plan = prefs().guestPlan;
+  if (plan) engine.settings.setPrefs({ guestPlan: { ...plan, keys: plan.keys.filter((k) => k !== String(key)) } });
+  return true;
+});
+/** The people with tasks in one call, for its "Remind them automatically" card. */
+function guestAuto(id) {
+  const p = prefs();
+  const n = engine.notes.readNote(String(id || ""));
+  const theirs = allTasks().filter((t) => t.noteId === n.id && !t.done && engine.guests.isTheirs(t, p.firstName));
+  const people = [...new Map(theirs.map((t) => [engine.guests.personKey(t.owner), t.owner])).entries()].map(([who, name]) => {
+    const mine = theirs.filter((t) => engine.guests.personKey(t.owner) === who);
+    return { who, name, email: p.people?.[who] || engine.guests.guessEmail(name, n.invited, [config.ownerEmail, p.botEmail]), known: Boolean(p.people?.[who]), tasks: mine.length, dated: mine.filter((t) => t.dueDate).length };
+  });
+  return { on: Boolean(p.remindGuests?.[n.id]), allowed: canAutoRemind(n), people, late: reminderCfg().time >= "18:00" };
+}
+handle("guestAuto", async (id) => guestAuto(id));
+handle("setGuestAuto", async ({ id, on, people } = {}) => {
+  const now = guestAuto(id);
+  if (on) {
+    if (!now.allowed) throw new Error("Sharing is off for this call, so nobody else is emailed about it.");
+    const add = {};
+    for (const x of now.people) {
+      const e = String(people?.[x.who] ?? "").trim().toLowerCase();
+      if (!e) continue;
+      if (!engine.guests.EMAIL.test(e)) throw new Error(`Check ${x.name}'s email address.`);
+      if (e === config.ownerEmail.toLowerCase()) throw new Error(`That's your own address, not ${x.name}'s.`);
+      add[x.who] = e;
+    }
+    if (!Object.keys(add).length) throw new Error("Add at least one person's email address first.");
+    engine.settings.setPrefs({ people: { ...(prefs().people || {}), ...add } });
+  }
+  const all = { ...(prefs().remindGuests || {}) };
+  if (on) all[String(id)] = true;
+  else delete all[String(id)];
+  engine.settings.setPrefs({ remindGuests: all });
+  return guestAuto(id);
+});
+handle("setTaskReminder", async ({ key, action } = {}) => {
+  key = String(key || "");
+  if (!/^[a-z0-9-]+#[a-z0-9]+$/.test(key)) throw new Error("Unknown task");
+  const { ymd, addDays } = engine.reminders;
+  const today = ymd(new Date());
+  const all = { ...(prefs().taskReminders || {}) };
+  const { mute, until, on, ...keep } = all[key] || {};
+  if (action === "on") all[key] = { ...keep, on: true };
+  else if (action === "off") all[key] = { ...keep, mute: true };
+  else if (action === "tomorrow") all[key] = { ...keep, on: true, until: addDays(today, 1) };
+  else if (action === "nextweek") all[key] = { ...keep, on: true, until: addDays(today, (8 - new Date().getDay()) % 7 || 7) };
+  else if (action === "keep") all[key] = { ...all[key], kept: today };
+  else throw new Error("Unknown choice");
+  engine.settings.setPrefs({ taskReminders: all });
+  return true;
+});
+handle("setReminders", async (patch = {}) => {
+  const was = reminderCfg();
+  const cfg = { ...was };
+  if ("on" in patch) cfg.on = Boolean(patch.on);
+  if ("every" in patch) cfg.every = ["daily", "weekdays", "weekly"].includes(patch.every) ? patch.every : was.every;
+  if ("via" in patch) cfg.via = ["both", "desktop", "email"].includes(patch.via) ? patch.via : was.via;
+  if ("weekday" in patch) cfg.weekday = [0, 1, 2, 3, 4, 5, 6].includes(Number(patch.weekday)) ? Number(patch.weekday) : was.weekday;
+  if ("time" in patch) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.time))) throw new Error("Pick a time, like 09:00.");
+    cfg.time = String(patch.time);
+  }
+  engine.settings.setPrefs({ reminders: cfg });
+  // Switched back on: start from now, don't catch up on the time it was off.
+  if (cfg.on && !was.on) {
+    const day = engine.reminders.baseline(new Date(), cfg);
+    engine.settings.setPrefs({ reminderLast: { desktop: day, email: day } });
+  }
+  return reminderState();
+});
+handle("remindNow", async () => {
+  if (!auth) throw new Error("Sign in with Google first.");
+  const cfg = reminderCfg();
+  const rules = prefs().taskReminders || {};
+  const tasks = allTasks().filter((t) => !t.done && engine.reminders.bellOf(t, rules[t.key], prefs().firstName).state === "on");
+  if (!tasks.length) throw new Error("You have no open tasks to be reminded about.");
+  for (const channel of ["desktop", "email"]) if (cfg.via === "both" || cfg.via === channel) await sendReminder(channel, { tasks });
+  return { count: tasks.length, via: cfg.via };
+});
 handle("hideTasks", async (keys) => {
   const ok = (Array.isArray(keys) ? keys : []).map(String).filter((k) => /^[a-z0-9-]+#[a-z0-9]+$/.test(k));
   const hidden = { ...(prefs().tasksHidden || {}) };
@@ -447,7 +784,9 @@ handle("deleteNote", async ({ id, trashDoc } = {}) => {
   const { docId } = engine.notes.deleteNote(id, liveTitle());
   // Forget its ticked and removed tasks too.
   const drop = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !k.startsWith(`${id}#`)));
-  engine.settings.setPrefs({ tasksDone: drop(prefs().tasksDone), tasksHidden: drop(prefs().tasksHidden) });
+  engine.settings.setPrefs({ tasksDone: drop(prefs().tasksDone), tasksHidden: drop(prefs().tasksHidden), taskReminders: drop(prefs().taskReminders), guestLog: drop(prefs().guestLog), maybeDone: Object.fromEntries(Object.entries(drop(prefs().maybeDone) || {}).filter(([, m]) => m.noteId !== id)) });
+  const { [id]: _gone, ...autos } = prefs().remindGuests || {};
+  engine.settings.setPrefs({ remindGuests: autos });
   let docTrashed = false;
   if (trashDoc && docId && auth) {
     try {
@@ -459,13 +798,27 @@ handle("deleteNote", async ({ id, trashDoc } = {}) => {
   }
   return { docTrashed, hadDoc: Boolean(docId) };
 });
+handle("sendNoteTo", async ({ id, emails } = {}) => {
+  id = String(id || "");
+  const list = [...new Set(String(emails || "").split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (!list.length) throw new Error("Type an email address first.");
+  if (list.length > 10) throw new Error("Send to 10 people or fewer at a time.");
+  const bad = list.filter((e) => !/^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(e));
+  if (bad.length) throw new Error(`That doesn't look like an email address: ${bad.join(", ")}`);
+  if (!auth) throw new Error("Sign in with Google first.");
+  const info = engine.notes.deliveryInfo(id);
+  const { sent, failed } = await engine.deliver.sendNotesTo({ auth, ...info, emails: list });
+  const recipients = engine.notes.addRecipients(id, sent);
+  return { sent, failed, recipients };
+});
 handle("setTaskDone", async ({ key, done } = {}) => {
   key = String(key || "");
   if (!/^[a-z0-9-]+#[a-z0-9]+$/.test(key)) throw new Error("Unknown task");
   const all = { ...(prefs().tasksDone || {}) };
   if (done) all[key] = new Date().toISOString();
   else delete all[key];
-  engine.settings.setPrefs({ tasksDone: all });
+  const { [key]: _asked, ...maybeDone } = prefs().maybeDone || {};
+  engine.settings.setPrefs({ tasksDone: all, maybeDone });
   return true;
 });
 handle("note", async (id) => engine.notes.readNote(String(id || ""), liveTitle()));
@@ -477,6 +830,29 @@ handle("live", async () => {
 handle("setCall", async ({ eventId, key, value }) => {
   if (typeof eventId !== "string" || !["share", "join"].includes(key) || typeof value !== "boolean") throw new Error("Bad switch");
   engine.settings.setCallSwitch(eventId, key, value);
+  if (key === "join" && !value) engine.settings.setCallSwitch(eventId, "attend", false);
+  return true;
+});
+
+/** "Attend for me" on one call. message: what the bot says in the chat ("" = nothing). */
+handle("setAttend", async ({ eventId, on, message } = {}) => {
+  if (typeof eventId !== "string" || !eventId || typeof on !== "boolean") throw new Error("Bad switch");
+  if (on && !watcher) throw new Error(prefs().paused ? "The bot is paused. Turn it back on first, or it can't attend." : "The bot isn't running yet.");
+  if (on) {
+    const text = String(message ?? "").replace(/\s+/g, " ").trim();
+    if (text.length > 400) throw new Error("Keep the chat message under 400 characters.");
+    engine.settings.setCallSwitch(eventId, "attendMessage", text);
+    engine.settings.setCallSwitch(eventId, "join", true);
+  }
+  engine.settings.setCallSwitch(eventId, "attend", on);
+  return true;
+});
+handle("retryCatchup", async (id) => {
+  id = String(id || "");
+  const note = engine.notes.readNote(id, liveTitle());
+  if (!note.catchup || note.status === "recording") throw new Error("There's no catch-up for this call.");
+  const c = await engine.pipeline.makeCatchup(path.join(DATA, "meetings", `${note.id}.json`));
+  if (c.failed) throw new Error(`Still couldn't write it: ${c.failed}`);
   return true;
 });
 
@@ -631,12 +1007,17 @@ Object.assign(engine, {
   settings: await import("../engine/settings.js"),
   dashboard: await import("../engine/dashboard.js"),
   notes: await import("../engine/notes.js"),
+  deliver: await import("../engine/deliver.js"),
   ask: await import("../engine/ask.js"),
   events: await import("../engine/events.js"),
   watcher: await import("../engine/watcher.js"),
+  pipeline: await import("../engine/pipeline.js"),
   whisper: await import("../engine/whisper.js"),
   summarize: await import("../engine/summarize.js"),
   invite: await import("../engine/invite.js"),
+  reminders: await import("../engine/reminders.js"),
+  guests: await import("../engine/guests.js"),
+  finished: await import("../engine/finished.js"),
   claudeCli: await import("../engine/claude-cli.js"),
 });
 config = engine.config.config;
@@ -659,6 +1040,11 @@ updateTray();
 setInterval(updateTray, 30e3);
 runInvites();
 setInterval(runInvites, 15 * 60e3);
+setTimeout(runReminders, 5e3);
+setInterval(runReminders, 60e3);
+setTimeout(runFinished, 20e3);
+setInterval(runFinished, 60e3);
+powerMonitor.on("resume", () => setTimeout(runReminders, 10e3));
 setupUpdates();
 createWindow();
 }

@@ -31,6 +31,28 @@ export async function launchBrowser({ headless = config.headless } = {}) {
   });
 }
 
+/**
+ * The bot only listens. Give Meet a silent microphone and no camera, so this PC's real
+ * ones can never be heard or seen in a call, even if Meet's mute button didn't take.
+ * Runs in the page before Meet loads.
+ */
+export function blockMicAndCameraInPage() {
+  const md = navigator.mediaDevices;
+  if (!md) return;
+  const fake = async (c = {}) => {
+    if (!c.audio) throw new DOMException("Requested device not found", "NotFoundError");
+    const ctx = new AudioContext();
+    return ctx.createMediaStreamDestination().stream;
+  };
+  Object.defineProperty(md, "getUserMedia", { value: fake, configurable: false, writable: false });
+  for (const k of ["getUserMedia", "webkitGetUserMedia"]) {
+    if (navigator[k]) Object.defineProperty(navigator, k, { value: (c, ok, bad) => fake(c).then(ok, bad) });
+  }
+}
+
+/** Meet labels the bot's own captions "You". The bot never speaks, so those are never part of the call. */
+export const isBotLine = (e) => /^you$/i.test(String(e?.speaker || "").trim());
+
 /** Click the first visible button whose accessible name matches. Returns true if clicked. */
 async function clickButton(page, nameRe, timeout = 1500) {
   const btn = page.getByRole("button", { name: nameRe }).first();
@@ -62,7 +84,18 @@ async function pageSays(page, re) {
   return re.test(text);
 }
 
-async function joinMeeting(page, meetUrl) {
+/** How long to stay when nobody else is in the call. */
+export function aloneWaitSeconds({ attend, sawOthers, early, scheduledEnd }) {
+  // Sitting in for the user: give people longer to turn up.
+  if (attend && !sawOthers && (early || !scheduledEnd)) return Math.max(config.aloneLeaveSecondsEarly, config.attendWaitSeconds);
+  // Before the scheduled end, people may just have dropped (bad network): wait longer for them.
+  return early ? Math.max(config.aloneLeaveSeconds, config.aloneLeaveSecondsEarly) : config.aloneLeaveSeconds;
+}
+/** How long nobody may speak before the bot leaves. Never shorter than the wait for people to turn up. */
+export const silenceLimitMs = ({ attend, sawOthers }) =>
+  attend && !sawOthers ? Math.max(config.silenceLeaveMinutes * 60e3, (config.attendWaitSeconds + 60) * 1000) : config.silenceLeaveMinutes * 60e3;
+
+async function joinMeeting(page, meetUrl, shouldLeave) {
   log("opening", meetUrl);
   await page.goto(meetUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
   await sleep(4000);
@@ -100,6 +133,7 @@ async function joinMeeting(page, meetUrl) {
   let toldWaiting = false;
   while (Date.now() < admitDeadline) {
     if (await inCall(page)) return;
+    if (shouldLeave()) throw new Error(shouldLeave());
     // Still in the waiting room after 15 s: someone in the call has to click Admit.
     if (!toldWaiting && Date.now() - clickedAt > 15000) {
       toldWaiting = true;
@@ -135,7 +169,7 @@ async function announce(page, message) {
     if (!(await clickButton(page, /chat with everyone|open chat|^chat$/i, 3000))) return;
     const box = page.locator('textarea[aria-label*="message" i], [contenteditable="true"][aria-label*="message" i]').first();
     await box.waitFor({ state: "visible", timeout: 5000 });
-    await box.fill(message);
+    await box.fill(message.replace(/\s+/g, " ").trim());
     await box.press("Enter");
     await sleep(1000);
     await clickButton(page, /close|chat with everyone/i, 1500); // close the panel again
@@ -249,7 +283,9 @@ export function mergeText(oldText, newText) {
  * Join a call and record it. Resolves with the transcript when the call ends.
  * onProgress(entries) is called every few seconds so a crash doesn't lose everything.
  */
-export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFile }) {
+export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFile, attending = () => null, shouldLeave = () => null }) {
+  // attending(): null, or { message } while the bot is sitting in for the user (can change during the call).
+  // shouldLeave(): a reason to leave now, or null.
   const context = await launchBrowser();
   const page = context.pages()[0] || (await context.newPage());
   const entries = new Map(); // ntId -> {speaker, text, at}
@@ -257,6 +293,7 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
   let joinedAt = null;
   let endReason = "unknown";
   let recorder = null;
+  let sawOthers = false; // was anyone besides the bot ever in the call?
 
   const snapshot = () =>
     order
@@ -265,6 +302,7 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
       .map((e) => ({ speaker: e.speaker, text: e.text, at: e.at, end: e.end ?? e.at }));
 
   try {
+    await context.addInitScript(blockMicAndCameraInPage);
     if (audioFile) {
       try {
         recorder = await attachAudioRecorder(page, audioFile);
@@ -272,14 +310,16 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
         log("audio recording unavailable:", e.message);
       }
     }
-    await joinMeeting(page, meetUrl);
+    await joinMeeting(page, meetUrl, shouldLeave);
     joinedAt = Date.now();
     log("in the call");
     events.emit("joined");
     await sleep(2000);
     await dismissPopups(page);
     if (!(await turnOnCaptions(page))) log("WARNING: captions not confirmed on yet, will keep trying");
-    if (config.announceInChat) await announce(page, config.announcement);
+    let saidAttending = Boolean(attending());
+    const hello = [attending()?.message, config.announceInChat && config.announcement].filter(Boolean).join(" ");
+    if (hello) await announce(page, hello);
 
     let aloneSince = null;
     let notInCallSince = null;
@@ -287,6 +327,7 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
     let lastCaptionRetry = Date.now();
     let lastSave = Date.now();
     let lastDebug = 0;
+    let lastMicCheck = 0;
     const hardStop = joinedAt + config.maxCallMinutes * 60e3;
 
     while (true) {
@@ -298,7 +339,8 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
         await turnOnCaptions(page);
       }
       for (const b of blocks || []) {
-        if (!b.text) continue;
+        if (!b.text || isBotLine(b)) continue;
+        sawOthers = true;
         // Follow redirects to the entry this DOM block currently feeds.
         let target = b.id;
         while (entries.get(target)?.redirect) target = entries.get(target).redirect;
@@ -325,6 +367,21 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
         onProgress(snapshot());
       }
 
+      if (Date.now() - lastMicCheck > 5000) {
+        lastMicCheck = Date.now();
+        if (await clickButton(page, /turn off microphone/i, 200)) log("microphone was on, turned it off");
+        // "Attend for me" was switched on after the bot had joined.
+        if (!saidAttending && attending()) {
+          saidAttending = true;
+          if (attending().message) await announce(page, attending().message);
+        }
+      }
+
+      if (shouldLeave()) {
+        endReason = shouldLeave();
+        break;
+      }
+
       // ---- Has the call ended? ----
       if (!(await inCall(page))) {
         notInCallSince ??= Date.now();
@@ -336,16 +393,18 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
 
       const presence = await page.evaluate(readPresenceInPage).catch(() => null);
       if (isAlone(presence)) {
-        if (!aloneSince) log("looks like everyone else left", JSON.stringify(presence));
+        if (!aloneSince) log(sawOthers ? "looks like everyone else left" : "nobody else is here yet", JSON.stringify(presence));
         aloneSince ??= Date.now();
-        // Before the scheduled end, people may just have dropped (bad network): wait longer for them.
-        const early = scheduledEnd && Date.now() < Date.parse(scheduledEnd);
-        const waitSeconds = early ? Math.max(config.aloneLeaveSeconds, config.aloneLeaveSecondsEarly) : config.aloneLeaveSeconds;
+        const early = Boolean(scheduledEnd) && Date.now() < Date.parse(scheduledEnd);
+        const waitSeconds = aloneWaitSeconds({ attend: Boolean(attending()), sawOthers, early, scheduledEnd });
         if (Date.now() - aloneSince > waitSeconds * 1000) {
-          endReason = "everyone else left";
+          endReason = sawOthers ? "everyone else left" : "nobody joined";
           break;
         }
-      } else aloneSince = null;
+      } else {
+        aloneSince = null;
+        if (presence && (presence.badge > 1 || presence.tiles > 1)) sawOthers = true;
+      }
 
       if (Date.now() - lastDebug > 60000) {
         lastDebug = Date.now();
@@ -354,7 +413,7 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
       }
 
       // Safety net: nobody has said anything for a long time.
-      if (Date.now() - lastCaptionAt > config.silenceLeaveMinutes * 60e3) {
+      if (Date.now() - lastCaptionAt > silenceLimitMs({ attend: Boolean(attending()), sawOthers })) {
         endReason = `no speech for ${config.silenceLeaveMinutes} minutes`;
         break;
       }
@@ -380,5 +439,5 @@ export async function recordMeeting({ meetUrl, scheduledEnd, onProgress, audioFi
     ? { file: recorder.file, startedAt: recorder.startedAt(), offsetMs: recorder.startedAt() ? recorder.startedAt() - joinedAt : 0, bytes: recorder.bytes() }
     : null;
   if (audio) log(`saved ${Math.round(audio.bytes / 1024)} KB of call audio`);
-  return { joinedAt, leftAt: Date.now(), endReason, entries: snapshot(), audio };
+  return { joinedAt, leftAt: Date.now(), endReason, sawOthers, entries: snapshot(), audio };
 }

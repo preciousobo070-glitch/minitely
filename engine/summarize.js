@@ -40,11 +40,12 @@ const SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["task", "owner", "due"],
+        required: ["task", "owner", "due", "due_date"],
         properties: {
           task: { type: "string", description: "What needs to be done, as a clear instruction." },
           owner: { type: "string", description: "Who agreed to do it, by name as spoken in the call. Empty string if nobody was named." },
           due: { type: "string", description: "Deadline if one was mentioned (e.g. 'Friday', '20 Dec'). Empty string otherwise." },
+          due_date: { type: "string", description: "That deadline as a date, YYYY-MM-DD, worked out from the call date. Empty string if there's no deadline or it's too vague to be one day." },
         },
       },
     },
@@ -91,11 +92,12 @@ export async function askClaude({ system, prompt, schema, effort = "medium" }) {
   return JSON.parse(msg.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
 }
 
-export async function summarize({ title, entries }) {
+export async function summarize({ title, entries, start }) {
   if (!entries.length) {
     return { summary: ["No speech was captured during this call."], action_points: [] };
   }
-  const prompt = `Call title: ${title}\n\n<transcript>\n${transcriptAsText(entries)}\n</transcript>`;
+  const when = start ? `Call date: ${new Date(start).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}\n` : "";
+  const prompt = `Call title: ${title}\n${when}\n<transcript>\n${transcriptAsText(entries)}\n</transcript>`;
   if (!hasApiKey()) {
     // No API key: use Claude Code on this PC if it's there (the user's Claude subscription).
     if (claudeCliAvailable() && !process.env.MINITELY_NO_CLAUDE_CODE) {

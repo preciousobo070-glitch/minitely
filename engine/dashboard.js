@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { MEETINGS_DIR } from "./config.js";
 import { upcomingMeetings } from "./calendar.js";
+import { whisperUsed } from "./notes.js";
 import { loadSettings, setCallSwitch, setDefaultShare, shouldShare, shouldJoin } from "./settings.js";
 
 export const DASHBOARD_PORT = Number(process.env.DASHBOARD_PORT) || 4545;
@@ -22,7 +23,7 @@ export function recentNotes(limit = 8) {
           start: d.meeting?.start,
           docUrl: d.delivered?.docUrl || null,
           sentTo: d.delivered?.recipients?.length || 0,
-          improved: Boolean(d.whisper?.updatedAt),
+          improved: whisperUsed(d),
         };
       } catch {
         return null;
