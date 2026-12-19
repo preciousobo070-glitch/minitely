@@ -1,9 +1,11 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy policy · Minitely</title>
+<meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css"></head>
 <body>
-<header><img src="icon.png" alt=""><a href="./">Minitely</a><nav><a href="./">Home</a><a href="privacy.html">Privacy</a><a href="https://github.com/preciousobo070-glitch/minitely">GitHub</a></nav></header>
+<div class="text">
+<header><a class="lock" href="./"><span class="mk"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="7.6" stroke-linecap="round"><path d="M8 37V20.5a8 8 0 0 1 16 0V37M24 20.5a8 8 0 0 1 16 0V37"></path><circle cx="32" cy="37.4" r="3.2" fill="var(--lamp)" stroke="none"></circle></svg></span><b>Minitely</b></a><a href="./">Home</a><a href="https://github.com/preciousobo070-glitch/minitely">GitHub</a></header>
 <h1>Privacy policy</h1>
 <p class="muted">Minitely · Last updated 19 December 2026</p>
 <p>Minitely is a free, open-source Windows app. It runs entirely on your own computer. There is no Minitely server: we never receive your Google data, recordings, transcripts or notes. This page explains what the app accesses on your behalf and what it does with it.</p>
@@ -22,7 +24,7 @@
 <ul>
 <li>During a call the bot saves Google Meet's live captions and the call audio on your computer.</li>
 <li>The audio is turned into a transcript on that same computer, using the Whisper speech model. It isn't uploaded anywhere for this.</li>
-<li>To write the summary and action points, the transcript text is sent to Anthropic's Claude, along with your open tasks from earlier calls so it can spot ones that are finished, through Claude Code or your own Claude API key. Anthropic processes it under <a href="https://www.anthropic.com/legal/privacy">its own privacy policy</a>. If you set up neither, nothing is sent, and the notes contain the transcript only.</li>
+<li>To write the summary and action points, the transcript text is sent to Anthropic's Claude, along with your open tasks from earlier calls so it can spot ones that are finished, through the Claude you choose: Claude Code signed in with your own plan, your own Claude API key, or your own claude.ai account. With claude.ai, you paste the request yourself, and while Minitely waits for the answer it checks your clipboard (for up to 20 minutes) for that answer only. Anything else you copy is ignored and never saved or sent. Anthropic processes what is sent under <a href="https://www.anthropic.com/legal/privacy">its own privacy policy</a>. If you connect none of them, nothing is sent to Claude. The notes wait on your computer for a summary, unless you choose to send the transcript on its own.</li>
 <li>The notes are shared only with the people on that call's invite, or only with you, depending on your settings.</li>
 </ul>
 
@@ -43,4 +45,5 @@
 <h2>Contact</h2>
 <p>Email <a href="mailto:notetakerbot5@gmail.com">notetakerbot5@gmail.com</a> or open an issue on <a href="https://github.com/preciousobo070-glitch/minitely/issues">GitHub</a>.</p>
 <footer>Minitely is free and open source (MIT licence). Questions: <a href="https://github.com/preciousobo070-glitch/minitely/issues">GitHub issues</a> or <a href="mailto:notetakerbot5@gmail.com">notetakerbot5@gmail.com</a>.</footer>
+</div>
 </body></html>

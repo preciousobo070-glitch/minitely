@@ -80,7 +80,7 @@ export function startWatcher({ auth, log = (...a) => console.log(new Date().toLo
       onChange();
       log(`${how} "${m.title}" (${m.meetUrl}) with ${m.attendees.length} invited`);
       runMeeting(m, { shouldLeave: () => (leaveFor ? `it had to attend "${leaveFor.title}" for you` : null) })
-        .then((r) => (state.handled[m.key] = r.skipped ? { status: r.skipped } : { status: "delivered", doc: r.delivered.docUrl }))
+        .then((r) => (state.handled[m.key] = r.skipped ? { status: r.skipped } : r.waiting ? { status: "waiting-summary" } : { status: "delivered", doc: r.delivered.docUrl }))
         .catch((e) => {
           log(`"${m.title}" failed:`, e.message);
           events.emit("failed", { title: m.title, error: e.message, attend: shouldAttend(m) });

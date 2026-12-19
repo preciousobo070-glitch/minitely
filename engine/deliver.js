@@ -180,14 +180,19 @@ export async function sendNotesTo({ auth, meeting, notes, docId, docUrl, emails 
 }
 
 /** Full delivery. Returns { docUrl, recipients }. */
-export async function deliver({ auth, meeting, notes, entries }) {
+/** doc + onDoc: if a first try made the Doc but couldn't email it, the next try uses the same Doc. */
+export async function deliver({ auth, meeting, notes, entries, doc, onDoc }) {
   const drive = google.drive({ version: "v3", auth });
   const gmail = google.gmail({ version: "v1", auth });
 
   const dateTag = new Date(meeting.start || Date.now()).toISOString().slice(0, 10);
   const docName = `${meeting.title} - Notes (${dateTag})`;
-  const doc = await createDoc(drive, docName, buildDocHtml({ meeting, notes, entries }));
-  console.log(`[deliver] doc created: ${doc.webViewLink}`);
+  if (doc) await updateDoc({ auth, docId: doc.id, meeting, notes, entries });
+  else {
+    doc = await createDoc(drive, docName, buildDocHtml({ meeting, notes, entries }));
+    onDoc?.(doc);
+  }
+  console.log(`[deliver] doc ready: ${doc.webViewLink}`);
 
   const owner = config.ownerEmail.toLowerCase();
   const share = shouldShare(meeting);

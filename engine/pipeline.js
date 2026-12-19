@@ -5,13 +5,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { config, MEETINGS_DIR, requireOwnerEmail } from "./config.js";
 import { recordMeeting, isBotLine } from "./bot.js";
-import { summarize } from "./summarize.js";
+import { summarize, requestFor, NO_KEY_NOTES } from "./summarize.js";
 import { deliver, updateDoc, notifyOwner } from "./deliver.js";
 import { getAuthClient } from "./google-auth.js";
 import { transcribeCall, whisperReady } from "./transcribe.js";
 import { events } from "./events.js";
 import { uninvitedSpeakers, whisperHeard, keepTasks } from "./notes.js";
-import { loadSettings, shouldShare, shouldAttend, attendMessage } from "./settings.js";
+import { loadSettings, shouldShare, shouldAttend, attendMessage, waitForSummary } from "./settings.js";
+import { summaryRoute, automatic, callCode } from "./route.js";
 import { writeCatchup } from "./catchup.js";
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "call";
@@ -28,8 +29,38 @@ export function meetingFilePath(meeting, { fresh = false } = {}) {
 const save = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2));
 const load = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
+const working = new Set(); // files being written or sent right now, so nobody gets the notes twice
+
 /** Quick notes from the captions: summarize + deliver a saved meeting file. */
-export async function processSaved(file) {
+export async function processSaved(file, change) {
+  if (working.has(file)) throw new Error("Minitely is already working on these notes. Give it a moment.");
+  working.add(file);
+  try {
+    if (change) {
+      const data = load(file);
+      if (data.delivered) throw new Error("These notes have already been sent.");
+      save(file, { ...data, notes: change });
+    }
+    return await writeAndSend(file);
+  } finally {
+    working.delete(file);
+  }
+}
+
+/** What a free Claude user pastes into Claude to get this call's summary. */
+export function requestText(file) {
+  const d = load(file);
+  return requestFor({ code: callCode(path.basename(file, ".json")), title: d.meeting.title, start: d.meeting.start, entries: (d.recording?.entries || []).filter((e) => !isBotLine(e)) });
+}
+
+/** Send a call that's waiting for its summary: with the notes you added, or ("no-summary") with only the transcript. */
+export async function finishWaiting(file, notes) {
+  const r = await processSaved(file, notes === "no-summary" ? { ...NO_KEY_NOTES, chosen: true } : notes);
+  if (r.delivered) improveLater(file, r);
+  return r;
+}
+
+async function writeAndSend(file) {
   requireOwnerEmail();
   const data = load(file);
   const entries = (data.recording?.entries || []).filter((e) => !isBotLine(e));
@@ -41,14 +72,41 @@ export async function processSaved(file) {
     events.emit("empty", { title: data.meeting.title, reason: data.skipped, id: path.basename(file, ".json"), attend: shouldAttend(data.meeting) });
     return data;
   }
-  if (!data.notes || data.notes.noKey) {
+  if (!data.notes || (data.notes.noKey && !data.notes.chosen)) {
+    // Guests get a summary or nothing yet, never a long transcript you didn't choose to send.
+    const hold = (why, error) => {
+      const first = !data.waiting;
+      data.notes = null;
+      data.waiting = { since: data.waiting?.since || new Date().toISOString(), why, error, tries: (data.waiting?.tries || 0) + (why === "failed" ? 1 : 0), at: new Date().toISOString(), reminded: data.waiting?.reminded || 0 };
+      save(file, data);
+      console.log(`[pipeline] "${data.meeting.title}" is waiting for its summary (${error || "you add it from Claude"})`);
+      if (first) events.emit("needs-summary", { title: data.meeting.title, why, id: path.basename(file, ".json") });
+      return data;
+    };
+    if (summaryRoute() === "chat") return hold("chat");
     console.log(`[pipeline] ${entries.length} caption lines; writing notes with Claude...`);
-    data.notes = await summarize({ title: data.meeting.title, start: data.meeting.start, entries });
+    try {
+      data.notes = await summarize({ title: data.meeting.title, start: data.meeting.start, entries });
+    } catch (e) {
+      console.log("[notes] Claude couldn't write the summary:", e.message);
+      if (waitForSummary()) return hold("failed", e.message);
+      data.notes = NO_KEY_NOTES;
+    }
   }
   save(file, data);
   const auth = getAuthClient();
-  data.delivered = await deliver({ auth, meeting: data.meeting, notes: data.notes, entries });
+  try {
+    data.delivered = await deliver({ auth, meeting: data.meeting, notes: data.notes, entries, doc: data.doc, onDoc: (doc) => save(file, Object.assign(data, { doc })) });
+  } catch (e) {
+    // The notes are written but didn't go out: keep them ready, with a Send button in the app.
+    const now = new Date().toISOString();
+    data.waiting = { since: now, at: now, tries: 0, reminded: 0, ...data.waiting, why: "send", error: e.message };
+    save(file, data);
+    throw e;
+  }
+  delete data.doc;
   data.delivered.at = new Date().toISOString();
+  delete data.waiting;
   save(file, data);
   console.log(`[pipeline] done: ${data.delivered.docUrl}`);
   if (shouldAttend(data.meeting)) await makeCatchup(file, data);
@@ -61,6 +119,11 @@ export async function processSaved(file) {
 /** The user's private catch-up for a call the bot attended for them. A failure never holds up the notes. */
 export async function makeCatchup(file, data = load(file)) {
   const entries = (data.recording?.entries || []).filter((e) => !isBotLine(e));
+  if (!automatic()) {
+    data.catchup = { unavailable: true }; // Free Claude: Minitely can't ask by itself
+    save(file, { ...load(file), catchup: data.catchup });
+    return data.catchup;
+  }
   try {
     console.log(`[catchup] writing your private catch-up for "${data.meeting.title}"...`);
     data.catchup = { ...(await writeCatchup({ title: data.meeting.title, start: data.meeting.start, entries, name: loadSettings().firstName })), at: new Date().toISOString() };
@@ -116,7 +179,15 @@ export async function improveWithWhisper(file) {
   saveKeepingCatchup(file, data);
   console.log(`[whisper] done in ${data.whisper.minutes} min, ${entries.length} turns; rewriting notes...`);
 
-  data.whisper.notes = keepTasks(await summarize({ title: data.meeting.title, start: data.meeting.start, entries }), data.notes);
+  // The better transcript always goes in. The summary is only rewritten when Claude can do it by itself.
+  data.whisper.notes = data.notes;
+  if (automatic()) {
+    try {
+      data.whisper.notes = keepTasks(await summarize({ title: data.meeting.title, start: data.meeting.start, entries }), data.notes);
+    } catch (e) {
+      console.log("[whisper] kept the first summary, Claude couldn't rewrite it:", e.message);
+    }
+  }
   saveKeepingCatchup(file, data);
 
   const auth = getAuthClient();
@@ -164,11 +235,13 @@ export async function runMeeting(meeting, { shouldLeave } = {}) {
   });
   save(file, data);
   const result = await processSaved(file);
-  if (result.skipped) return result;
-
-  if (config.recordAudio && data.recording.audio && whisperReady()) {
-    // Don't hold up the calendar watcher: the next call can start while this runs.
-    result.improving = improveWithWhisper(file).catch((e) => console.log(`[whisper] failed: ${e.message}`));
-  }
+  if (result.skipped || result.waiting) return result; // a waiting call is improved once it has gone out
+  improveLater(file, result);
   return result;
+}
+
+/** The accurate version, in the background: the next call can start while this runs. */
+function improveLater(file, result) {
+  if (!config.recordAudio || !result.recording?.audio || !whisperReady()) return;
+  result.improving = improveWithWhisper(file).catch((e) => console.log(`[whisper] failed: ${e.message}`));
 }

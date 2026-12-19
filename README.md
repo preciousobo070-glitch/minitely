@@ -4,7 +4,7 @@
 
 - Runs on your own PC. No Minitely server, no account to create, nothing to pay Minitely.
 - Transcribes the call audio with [Whisper](https://github.com/ggml-org/whisper.cpp) on your PC, for free.
-- Writes the summary with Claude: through **Claude Code** if it's installed and signed in on your PC (uses your Claude subscription), or with **your own Claude API key** (Claude Haiku 5.5, about $0.002 a call). Neither? You still get the Doc with the full transcript.
+- Writes the summary with your own Claude: by itself with **Claude Pro or Max** (through Claude Code on your PC) or a **Claude API key**, or in a few clicks with a **free Claude account**. The notes wait for the summary before they're sent.
 
 ## Download
 
@@ -41,9 +41,17 @@ Minitely updates itself when a new version comes out (overnight, or when you cli
 - **Guest (default):** the bot asks to join under the name you choose, and you click **Admit** once per call.
 - **Its own Google account (optional):** create a spare Gmail for the bot and sign it in from Settings. Turn on **Add the bot to my Meet invites** and Minitely adds it as a guest on calls you host (without emailing the other guests), so it walks straight in.
 
-## Summaries: Claude Code or an API key
+## Summaries: three ways to use Claude
 
-If you use [Claude Code](https://claude.com/claude-code) and it's signed in on this PC, Minitely uses it automatically and you don't need a key. Otherwise:
+Pick one when you set Minitely up, or later in **Settings > Summaries**.
+
+- **Claude Pro or Max:** install [Claude Code](https://claude.com/claude-code) and sign in with your plan. Summaries then happen by themselves and use a little of your plan's limit.
+- **Free Claude:** after a call, click once to copy the request and open Claude, paste it and press send, then copy Claude's answer. Minitely picks the answer up by itself; you check it and click **Send**.
+- **Claude API key:** summaries happen by themselves, with Claude Haiku 5.5. Anthropic charges your key a small amount per call.
+
+Until the summary is ready, nobody is sent the notes. To send the transcript on its own instead, turn off **Wait for the summary before sending**.
+
+To get an API key:
 
 1. Create an account at [console.anthropic.com](https://console.anthropic.com/) and add a little credit.
 2. Go to **Settings > API keys**, create a key, and copy it.
@@ -75,7 +83,7 @@ Whisper downloads itself the first time it's needed (the program is about 9 MB; 
 ## Privacy
 
 - Everything runs on your PC. Call audio is transcribed locally and stays on your PC.
-- The transcript is sent to Claude (through Claude Code or the API, with your own account) to write the summary. With neither, nothing is sent anywhere except Google.
+- The transcript is sent to Claude with your own account to write the summary: through Claude Code, the API, or claude.ai if you paste it there yourself. If you connect none of them, nothing is sent anywhere except Google.
 - Everyone in the call sees the bot and its note-taking message. Tell people you're using a note-taker, and follow the recording laws where you and they are.
 
 ## Status

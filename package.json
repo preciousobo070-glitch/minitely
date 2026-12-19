@@ -1,7 +1,7 @@
 {
   "name": "minitely",
   "productName": "Minitely",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "description": "Meeting minutes, mini effort. Joins your Google Meet calls and sends everyone the notes.",
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "engine": "node --env-file=.env engine/index.js",
-    "test": "node test/reminders-test.js && node test/finished-test.js && node test/attend-test.js && node test/guests-test.js && node test/offline-test.js",
+    "test": "node test/summary-test.js && node test/reminders-test.js && node test/finished-test.js && node test/attend-test.js && node test/guests-test.js && node test/offline-test.js && node test/claude-ui-test.js && node test/motion-test.js && node test/look-test.js",
     "install-whisper": "node engine/install-whisper.js",
     "dist": "electron-builder --win nsis --publish never",
     "release": "electron-builder --win nsis --publish always"

@@ -9,12 +9,12 @@
 <body>
 
 <!-- 1. Welcome -->
-<section id="v-welcome" class="view center" hidden>
-  <div class="hero">
-    <img src="../../assets/icon-256.png" alt="" class="logo">
-    <h1>Minitely</h1>
-    <p class="tagline">Meeting minutes, mini effort.</p>
-    <p class="lead">Minitely joins your Google Meet calls and, when they end, sends everyone a Google Doc with the summary, action points and full transcript.</p>
+<section id="v-welcome" class="view scene" hidden>
+  <div class="pic" aria-hidden="true"></div>
+  <div class="lock"><svg class="mk" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 37V20.5a8 8 0 0 1 16 0V37M24 20.5a8 8 0 0 1 16 0V37"/><circle cx="32" cy="37.4" r="3.2"/></svg>Minitely</div>
+  <div class="pitch">
+    <h1><span>Meeting minutes,</span> <span>mini effort.</span></h1>
+    <p>Minitely joins your Google Meet calls. When they end, everyone gets a Google Doc with the summary, action points and full transcript.</p>
     <button id="btn-signin" class="btn primary big gbtn"><svg class="g" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#fff"/><path d="M17.6 12.2c0-.4 0-.8-.1-1.2H12v2.3h3.2a2.7 2.7 0 0 1-1.2 1.8v1.5h1.9c1.1-1 1.7-2.5 1.7-4.4Z" fill="#4285F4"/><path d="M12 18c1.6 0 2.9-.5 3.9-1.4L14 15.1c-.5.4-1.2.6-2 .6-1.5 0-2.8-1-3.3-2.4h-2v1.5A6 6 0 0 0 12 18Z" fill="#34A853"/><path d="M8.7 13.3a3.6 3.6 0 0 1 0-2.3V9.5h-2a6 6 0 0 0 0 5.3l2-1.5Z" fill="#FBBC05"/><path d="M12 8.4c.9 0 1.6.3 2.2.9l1.7-1.7A6 6 0 0 0 6.6 9.5l2 1.5C9.2 9.5 10.5 8.4 12 8.4Z" fill="#EA4335"/></svg>Sign in with Google</button>
     <p class="fine">Minitely asks to see your calendar, create its own Docs in your Drive and send email from your Gmail. It never reads your inbox.</p>
     <p class="err" id="welcome-err" role="alert"></p>
@@ -22,12 +22,14 @@
 </section>
 
 <!-- 1b. Waiting for the browser -->
-<section id="v-signing" class="view center" hidden>
-  <div class="hero">
-    <div class="spinner" aria-hidden="true"></div>
+<section id="v-signing" class="view scene" hidden>
+  <div class="pic" aria-hidden="true"></div>
+  <div class="lock"><svg class="mk" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 37V20.5a8 8 0 0 1 16 0V37M24 20.5a8 8 0 0 1 16 0V37"/><circle cx="32" cy="37.4" r="3.2"/></svg>Minitely</div>
+  <div class="sheet">
+    <div class="arches" aria-hidden="true"><i></i><i></i><i></i></div>
     <h2>Finish signing in in your browser</h2>
-    <p class="lead">Pick your Google account, tick all three boxes and click Continue. Then come back here.</p>
-    <ul class="checks card">
+    <p>Pick your Google account, tick all three boxes and click Continue. Then come back here.</p>
+    <ul class="checks">
       <li>See your calendar (read only)</li>
       <li>Create its own Docs in your Drive</li>
       <li>Send email from your Gmail</li>
@@ -37,18 +39,20 @@
   </div>
 </section>
 
-<!-- 2. Setup: three questions -->
-<section id="v-setup" class="view center" hidden>
-  <form class="card setup" id="setup-form">
-    <p class="step">Signed in as <b id="setup-account"></b></p>
+<!-- 2. Setup: three questions, then Claude -->
+<section id="v-setup" class="view scene" hidden>
+  <div class="pic" aria-hidden="true"></div>
+  <div class="lock"><svg class="mk" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 37V20.5a8 8 0 0 1 16 0V37M24 20.5a8 8 0 0 1 16 0V37"/><circle cx="32" cy="37.4" r="3.2"/></svg>Minitely</div>
+  <form class="sheet" id="setup-form">
+    <p class="step">Step 1 of 2 · Signed in as <b id="setup-account"></b></p>
     <h2>Three quick choices</h2>
 
     <fieldset>
-      <legend>Who gets the notes after a call?</legend>
+      <legend>Who gets the notes after a call?</legend><div class="choices">
       <label class="choice"><input type="radio" name="share" value="all" checked>
         <span><b>Everyone on the invite</b><small>You and your guests each get the Doc by email.</small></span></label>
       <label class="choice"><input type="radio" name="share" value="me">
-        <span><b>Only me</b><small>You can still share a call's notes with its guests from the home screen.</small></span></label>
+        <span><b>Only me</b><small>You can still share a call's notes yourself, any time.</small></span></label></div>
     </fieldset>
 
     <fieldset>
@@ -58,31 +62,52 @@
     </fieldset>
 
     <fieldset>
-      <legend>Start Minitely when Windows starts?</legend>
+      <legend>Start Minitely when Windows starts?</legend><div class="choices">
       <label class="choice"><input type="radio" name="boot" value="yes" checked>
-        <span><b>Yes</b><small>Recommended. Minitely can only join calls while it's running.</small></span></label>
+        <span><b>Yes</b><small>Best choice. It can only join calls while it's running.</small></span></label>
       <label class="choice"><input type="radio" name="boot" value="no">
-        <span><b>No, I'll open it myself</b></span></label>
+        <span><b>No</b><small>I'll open it myself.</small></span></label></div>
     </fieldset>
 
-    <button type="submit" class="btn primary big">Finish setup</button>
+    <button type="submit" class="btn primary big">Continue</button>
     <p class="err" id="setup-err" role="alert"></p>
+  </form>
+</section>
+
+<!-- 2b. Connect Claude (also opened from the app) -->
+<section id="v-claude" class="view scene" hidden>
+  <div class="pic" aria-hidden="true"></div>
+  <div class="lock"><svg class="mk" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 37V20.5a8 8 0 0 1 16 0V37M24 20.5a8 8 0 0 1 16 0V37"/><circle cx="32" cy="37.4" r="3.2"/></svg>Minitely</div>
+  <form class="sheet" id="claude-form">
+    <p class="step" id="claude-step">Step 2 of 2</p>
+    <h2>Connect your Claude</h2>
+    <p class="meta claude-why">Claude writes the summary, so people get short notes with action points, not just a long transcript. You can change this any time.</p>
+    <fieldset>
+      <legend>Which one do you have?</legend><div class="choices one">
+      <label class="choice"><input type="radio" name="by" value="code" checked>
+        <span><b>Claude Pro or Max</b><small>Summaries happen by themselves.</small></span></label>
+      <label class="choice"><input type="radio" name="by" value="chat">
+        <span><b>Free Claude</b><small>A few clicks after each call.</small></span></label></div>
+    </fieldset>
+    <div id="claude-how" aria-live="polite"></div>
+    <button type="button" class="link small claude-later" id="claude-later">Do this later</button>
+    <p class="err" id="claude-err" role="alert"></p>
   </form>
 </section>
 
 <!-- 3. The app, with its side menu -->
 <section id="v-app" class="view app" hidden>
   <aside class="side">
-    <div class="brand"><img src="../../assets/icon-256.png" alt=""><div><b>Minitely</b><small>Meeting minutes, mini effort.</small></div></div>
+    <div class="brand"><svg class="mk" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 37V20.5a8 8 0 0 1 16 0V37M24 20.5a8 8 0 0 1 16 0V37"/><circle cx="32" cy="37.4" r="3.2"/></svg><b>Minitely</b><small>Meeting minutes, mini effort.</small></div>
     <nav aria-label="Minitely">
-      <button class="nav" data-page="home">Home</button>
-      <button class="nav" data-page="ask">Ask</button>
-      <button class="nav" data-page="calls">Calls</button>
-      <button class="nav" data-page="join">Send the bot</button>
-      <button class="nav" data-page="live">In a call<span class="pill live" id="nav-live" hidden>Live</span></button>
-      <button class="nav" data-page="notes">Notes</button>
-      <button class="nav" data-page="tasks">Tasks<span class="pill" id="nav-tasks" hidden></span></button>
-      <button class="nav" data-page="settings">Settings</button>
+      <button class="nav" data-page="home" title="Home">Home</button>
+      <button class="nav" data-page="ask" title="Ask">Ask</button>
+      <button class="nav" data-page="calls" title="Calls">Calls</button>
+      <button class="nav" data-page="join" title="Send the bot">Send the bot</button>
+      <button class="nav" data-page="live" title="In a call">In a call<span class="pill live" id="nav-live" hidden>Live</span></button>
+      <button class="nav" data-page="notes" title="Notes">Notes</button>
+      <button class="nav" data-page="tasks" title="Tasks">Tasks<span class="pill" id="nav-tasks" hidden></span></button>
+      <button class="nav" data-page="settings" title="Settings">Settings</button>
     </nav>
     <div class="about">
       <b>Free and open source</b>
@@ -102,9 +127,14 @@
           <button class="btn primary" id="btn-update">Restart now</button></div>
       </div>
       <div class="card notice" id="key-banner" hidden>
-        <div class="row"><div class="info"><div class="title">Add your Claude API key for summaries</div>
-          <div class="meta">Without it, your notes have the full transcript but no summary or action points.</div></div>
-          <button class="btn primary" id="btn-add-key">Add key</button></div>
+        <div class="row"><div class="info"><div class="title">Connect Claude for summaries</div>
+          <div class="meta">Until then, your notes go out with the full transcript but no summary or action points. A free Claude account is enough.</div></div>
+          <button class="btn primary" id="btn-add-key">Connect Claude</button></div>
+      </div>
+      <div class="card notice" id="waiting-banner" hidden>
+        <div class="row"><div class="info"><div class="title" id="waiting-title"></div>
+          <div class="meta" id="waiting-meta"></div></div>
+          <button class="btn primary" id="btn-waiting">Open</button></div>
       </div>
       <p class="msg" id="home-err" role="alert"></p>
     </div>
@@ -125,21 +155,20 @@
 
       <section class="nextcard card" id="next-card" aria-labelledby="next-title">
         <div class="next-text">
-          <span class="eyebrow" id="next-eyebrow">Next call</span>
+          <div class="next-line"><span class="eyebrow" id="next-eyebrow">Next call</span><span class="countdown" id="next-count"></span></div>
           <h2 class="next-title" id="next-title">Loading your calendar…</h2>
           <p class="meta" id="next-meta"></p>
         </div>
         <div class="next-side">
-          <div class="countdown" id="next-count"></div>
           <div class="next-actions" id="next-actions"></div>
         </div>
       </section>
 
-      <div class="tiles">
-        <div class="card tile"><span class="tile-label">Calls this week</span><b class="tile-num" id="st-calls">–</b><button class="link small" data-goto="calls">See calls</button></div>
-        <div class="card tile"><span class="tile-label">Open tasks</span><b class="tile-num" id="st-tasks">–</b><button class="link small" data-goto="tasks">See tasks</button></div>
-        <div class="card tile"><span class="tile-label">Notes sent</span><b class="tile-num" id="st-notes">–</b><button class="link small" data-goto="notes">Open notes</button></div>
-        <div class="card tile"><span class="tile-label">Bot joins my calls</span>
+      <div class="card tiles">
+        <div class="tile"><span class="tile-label">Calls this week</span><b class="tile-num" id="st-calls">–</b><button class="link small" data-goto="calls">See calls</button></div>
+        <div class="tile"><span class="tile-label">Open tasks</span><b class="tile-num" id="st-tasks">–</b><button class="link small" data-goto="tasks">See tasks</button></div>
+        <div class="tile"><span class="tile-label">Notes sent</span><b class="tile-num" id="st-notes">–</b><button class="link small" data-goto="notes">Open notes</button></div>
+        <div class="tile"><span class="tile-label">Bot joins my calls</span>
           <div class="tile-row"><b class="tile-num small-num" id="st-bot">On</b><button class="toggle" id="bot-on" role="switch" aria-checked="false" aria-label="Bot joins my calls"></button></div>
           <span class="meta">Turn off to pause every call.</span></div>
       </div>
@@ -224,19 +253,22 @@
     <!-- In a call -->
     <main class="page" id="p-live" hidden>
       <h1 class="page-title">In a call</h1>
-      <div id="live-empty" class="card empty-state">
-        <div class="big-dot" aria-hidden="true"></div>
+      <div id="live-empty" class="card live-empty">
+        <div class="tx">
         <h3>The bot isn't in a call right now</h3>
         <p class="meta" id="live-next"></p>
-        <form class="keyform center-form join-form" id="join-form-live">
+        <form class="keyform join-form" id="join-form-live">
           <label class="sr" for="join-input-live">Google Meet link</label>
           <input class="text" id="join-input-live" placeholder="Paste a Meet link: meet.google.com/abc-defg-hij" autocomplete="off">
           <button class="btn primary" type="submit">Send the bot in</button>
         </form>
+        </div>
+        <div class="im" aria-hidden="true"></div>
       </div>
       <div id="live-on" class="split" hidden>
         <div class="col">
           <div class="card pad head-card">
+            <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
             <div class="info"><div class="h" id="live-title"></div><div class="meta" id="live-meta"></div></div>
           </div>
           <h2>Live transcript <span class="muted" id="live-count"></span></h2>
@@ -273,14 +305,24 @@
         <div class="row"><div class="info"><div class="title">Account</div><div class="meta" id="set-account"></div></div>
           <button class="btn" id="btn-signout">Sign out</button></div>
         <form class="row wrap-row" id="name-form"><div class="info"><div class="title"><label for="name-input">What should Minitely call you?</label></div>
-          <div class="meta">Used in greetings, like "Good evening, Precious". Taken from your Google account; change it any time.</div></div>
+          <div class="meta">Used in greetings, like "Good evening, Ada". Taken from your Google account; change it any time.</div></div>
           <div class="keyform"><input class="text" id="name-input" maxlength="30" autocomplete="given-name" placeholder="Your first name">
           <button class="btn primary" type="submit">Save</button></div></form>
       </div>
 
       <h2>Summaries</h2>
       <div class="card">
-        <div class="row wrap-row" id="key-row"><div class="info"><div class="title">Claude API key</div>
+        <div class="row wrap-row"><div class="info"><div class="title">Who writes your summaries?</div>
+          <div class="meta" id="by-meta"></div></div>
+          <div class="seg" role="radiogroup" aria-label="Who writes your summaries?" id="set-by">
+            <button role="radio" data-v="code">Paid Claude</button><button role="radio" data-v="chat">Free Claude</button><button role="radio" data-v="key">Claude key</button>
+          </div></div>
+        <div class="row" id="code-row" hidden><div class="info"><div class="title">Claude Code</div><div class="meta" id="code-meta"></div></div>
+          <button class="btn" id="btn-code"></button></div>
+        <div class="row" id="wait-row" hidden><div class="info"><div class="title">Wait for the summary before sending</div>
+          <div class="meta">If Claude can't be reached, Minitely holds the notes and keeps trying. Turn this off to send the transcript on its own instead.</div></div>
+          <div class="sw"><button class="toggle" id="set-wait" role="switch" aria-checked="true" aria-label="Wait for the summary before sending"></button></div></div>
+        <div class="row wrap-row" id="key-row" hidden><div class="info"><div class="title">Claude API key</div>
           <div class="meta" id="key-meta"></div></div>
           <form class="keyform" id="key-form">
             <label class="sr" for="key-input">Claude API key</label>
@@ -312,9 +354,9 @@
 
       <h2>Appearance</h2>
       <div class="card">
-        <div class="row wrap-row"><div class="info"><div class="title">Theme</div><div class="meta">Light, dark, or follow your Windows setting.</div></div>
-          <div class="seg" role="radiogroup" aria-label="Theme" id="set-theme">
-            <button role="radio" data-v="light">Light</button><button role="radio" data-v="dark">Dark</button><button role="radio" data-v="system">System</button>
+        <div class="row wrap-row"><div class="info"><div class="title">Look</div><div class="meta">Day, night, or follow your Windows setting.</div></div>
+          <div class="seg" role="radiogroup" aria-label="Look" id="set-theme">
+            <button role="radio" data-v="light">Day</button><button role="radio" data-v="dark">Night</button><button role="radio" data-v="system">System</button>
           </div></div>
       </div>
 
@@ -378,6 +420,7 @@
   </div>
 </section>
 
+<script src="motion.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

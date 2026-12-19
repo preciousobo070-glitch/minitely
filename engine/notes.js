@@ -90,7 +90,27 @@ function statusOf(d, liveTitle) {
   if (d.recording?.partial || (!d.recording && !d.delivered)) return liveTitle && d.meeting?.title === liveTitle ? "recording" : "interrupted";
   if (d.delivered?.docUrl) return whisperUsed(d) ? "improved" : "sent";
   if (d.skipped) return d.skipped;
+  if (d.waiting) return "waiting";
   return "not-sent";
+}
+
+/** The saved file for a call, and its parts for writing a summary. */
+export function callParts(id) {
+  const { file, data: d } = load(id);
+  return { file, data: d, title: d.meeting?.title, start: d.meeting?.start, entries: d.recording?.entries || [] };
+}
+
+/** Calls whose notes haven't gone out because they have no summary yet. */
+export function listWaiting() {
+  return listNotes(null, 500).filter((n) => n.status === "waiting").map((n) => ({ id: n.id, title: n.title, start: n.start, ...load(n.id).data.waiting, hasNotes: Boolean(load(n.id).data.notes) }));
+}
+
+/** Remember how often the user was reminded about a waiting call. */
+export function markReminded(id, reminded) {
+  const { file, data: d } = load(id);
+  if (!d.waiting) return;
+  d.waiting.reminded = reminded;
+  fs.writeFileSync(file, JSON.stringify(d, null, 2));
 }
 
 /** Every saved call, newest first, for the Notes list. */
@@ -142,6 +162,7 @@ export function readNote(id, liveTitle = null) {
     summary: notes?.summary || [],
     actions: notes?.action_points || [],
     noSummary: Boolean(notes?.noKey),
+    waiting: d.waiting && !d.delivered ? { why: d.waiting.why, since: d.waiting.since, error: d.waiting.error || "" } : null,
     transcript: entries.map((e) => ({ speaker: e.speaker, text: e.text, at: e.at })),
     startedAt: d.recording?.joinedAt || null,
     leftAt: d.recording?.leftAt || null,

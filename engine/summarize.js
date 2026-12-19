@@ -1,11 +1,10 @@
 // Turns the raw transcript into a summary + action points with Claude.
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "./config.js";
-import { askClaudeCli, claudeCliAvailable } from "./claude-cli.js";
+import { askClaudeCli } from "./claude-cli.js";
+import { summaryRoute, looksLikeKey, chatRequest } from "./route.js";
 
-export const looksLikeKey = (k) => /^sk-ant-[A-Za-z0-9_-]{20,}$/.test(String(k || "").trim());
-/** Has the user added their Claude API key? */
-export const hasApiKey = () => looksLikeKey(config.anthropicKey);
+export { looksLikeKey };
 
 /** Check a key works before saving it (a free call: it only looks up the model). */
 export async function testKey(key) {
@@ -19,8 +18,9 @@ export async function testKey(key) {
   }
 }
 
+/** For notes that go out without a summary. Guests read this too, so it doesn't talk about settings. */
 export const NO_KEY_NOTES = {
-  summary: ["No summary yet: add your Claude API key in Minitely's Settings to get a summary and action points. The full transcript is below."],
+  summary: ["No summary was written for this call. The full transcript is below."],
   action_points: [],
   noKey: true,
 };
@@ -71,12 +71,16 @@ export function fmtOffset(ms) {
   return h ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`;
 }
 
-/** Ask Claude for JSON matching schema: the user's API key if set, otherwise Claude Code on this PC. */
+/** The text a free Claude user pastes into Claude for this call. */
+export const requestFor = ({ code, title, start, entries }) => chatRequest({ code, title, start, rules: SYSTEM, transcript: transcriptAsText(entries) });
+
+/** Ask Claude for JSON matching schema, through Claude Code or the user's API key, whichever they chose. */
 export async function askClaude({ system, prompt, schema, effort = "medium" }) {
-  if (!hasApiKey()) {
-    if (claudeCliAvailable() && !process.env.MINITELY_NO_CLAUDE_CODE) return askClaudeCli({ system, prompt, schema });
-    throw new Error("Minitely needs Claude for this. Add your Claude API key in Settings.");
-  }
+  const route = summaryRoute();
+  if (route === "code") return askClaudeCli({ system, prompt, schema });
+  if (route === "chat") throw new Error("This needs Claude Pro or Max, because Minitely has to ask Claude by itself. On Free Claude, you can ask Claude about your notes yourself.");
+  if (route === "none") throw new Error("Connect Claude in Settings first.");
+  if (!looksLikeKey(config.anthropicKey)) throw new Error("Add your Claude API key in Settings.");
   const client = new Anthropic({ apiKey: config.anthropicKey });
   const stream = client.messages.stream({
     model: config.claudeModel,
@@ -92,24 +96,18 @@ export async function askClaude({ system, prompt, schema, effort = "medium" }) {
   return JSON.parse(msg.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
 }
 
+/** Writes the notes. Throws if Claude can't be reached, so the notes can wait instead of going out without a summary. */
 export async function summarize({ title, entries, start }) {
   if (!entries.length) {
     return { summary: ["No speech was captured during this call."], action_points: [] };
   }
   const when = start ? `Call date: ${new Date(start).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}\n` : "";
   const prompt = `Call title: ${title}\n${when}\n<transcript>\n${transcriptAsText(entries)}\n</transcript>`;
-  if (!hasApiKey()) {
-    // No API key: use Claude Code on this PC if it's there (the user's Claude subscription).
-    if (claudeCliAvailable() && !process.env.MINITELY_NO_CLAUDE_CODE) {
-      try {
-        return await askClaudeCli({ system: SYSTEM, prompt, schema: SCHEMA });
-      } catch (e) {
-        console.log("[notes] Claude Code couldn't write the summary:", e.message);
-      }
-    }
-    // Neither: the Doc still goes out with the full transcript.
-    return NO_KEY_NOTES;
-  }
+  const route = summaryRoute();
+  if (route === "none") return NO_KEY_NOTES; // Claude isn't connected: the Doc still goes out with the full transcript.
+  if (route === "code") return askClaudeCli({ system: SYSTEM, prompt, schema: SCHEMA });
+  if (route === "chat") throw new Error("Free Claude summaries are added by you");
+  if (!looksLikeKey(config.anthropicKey)) throw new Error("Your Claude API key is missing");
   const client = new Anthropic({ apiKey: config.anthropicKey });
   const stream = client.messages.stream({
     model: config.claudeModel,

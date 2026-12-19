@@ -22,14 +22,33 @@ export function findClaudeCli() {
     }
   };
   for (const r of roots) walk(r, 4);
+  // Installed another way (WinGet, npm): the folders Windows itself looks in.
+  if (!found.length) {
+    for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+      const p = dir && path.join(dir, process.platform === "win32" ? "claude.exe" : "claude");
+      if (p && fs.existsSync(p)) return p;
+    }
+  }
   if (found.length) return found.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
   return "claude"; // hope it's on PATH
 }
 
-/** Is Claude Code installed here? (Signed in or not is only known when it's used.) */
+/** Is Claude Code installed here? (claudeCliStatus says if it's signed in too.) */
 export function claudeCliAvailable() {
   const cli = findClaudeCli();
   return cli !== "claude" && fs.existsSync(cli);
+}
+
+/** { installed, signedIn, plan }. Asks Claude Code itself; Minitely never sees the password or the account's tokens. */
+export async function claudeCliStatus() {
+  if (!claudeCliAvailable()) return { installed: false, signedIn: false, plan: "" };
+  try {
+    const { out } = await run(findClaudeCli(), ["auth", "status"], "", 20e3);
+    const j = JSON.parse(out);
+    return { installed: true, signedIn: Boolean(j.loggedIn), plan: String(j.subscriptionType || "") };
+  } catch {
+    return { installed: true, signedIn: null, plan: "" }; // an older version that can't say
+  }
 }
 
 function run(cmd, args, input, timeoutMs) {
@@ -60,6 +79,7 @@ export async function askClaudeCli({ system, prompt, schema }) {
   const cli = findClaudeCli();
   const args = [
     "-p",
+    "--model", "haiku", // quick, and uses less of their plan
     "--output-format", "json",
     "--json-schema", JSON.stringify(schema),
     "--append-system-prompt", system,

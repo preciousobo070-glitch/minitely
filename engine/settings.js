@@ -61,6 +61,9 @@ export function shouldJoin(meeting, s = loadSettings()) {
   return (meeting.eventId ? s.calls[meeting.eventId]?.join : undefined) ?? true;
 }
 
+/** If Claude can't be reached: hold the notes until there's a summary (true), or send the transcript (false). */
+export const waitForSummary = (s = loadSettings()) => s.waitForSummary ?? true;
+
 /** App preferences from the setup screens (account, startWithWindows, autoInvite, setupDone...). */
 export function setPrefs(patch) {
   const s = loadSettings();

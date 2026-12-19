@@ -61,7 +61,7 @@ function applyTheme(theme) {
   currentTheme = theme || "system";
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
-  // Fresh (light) or Midnight (dark): "System" follows Windows.
+  // The day or night look. "System" follows Windows.
   document.documentElement.dataset.mode = theme === "light" || theme === "dark" ? theme : systemDark.matches ? "dark" : "light";
   for (const b of document.querySelectorAll("#set-theme button")) b.setAttribute("aria-checked", String(b.dataset.v === (theme || "system")));
 }
@@ -107,6 +107,7 @@ function go(to) {
   }
   for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== `p-${to}`;
   say("");
+  $("waiting-banner").hidden = true;
   if (to === "home") renderHome();
   if (to === "calls") renderCallsPage();
   if (to === "ask") setTimeout(() => $("ask-input").focus(), 50);
@@ -150,13 +151,69 @@ $("setup-form").onsubmit = async (e) => {
       startWithWindows: f.get("boot") === "yes",
     });
     page = "home";
-    route();
+    state = await ask(api.state);
+    openClaudeStep(true);
   } catch (err) {
     $("setup-err").textContent = err.message;
   } finally {
     btn.disabled = false;
   }
 };
+
+// ---- Connect Claude: the last step of setup, and from the app later ----
+let claudeStatus = null; // { installed, signedIn, plan }, as Claude Code itself says
+const pickedBy = () => $("claude-form").querySelector("input[name=by]:checked").value;
+const codeReady = (s) => s?.installed && s.signedIn !== false && s.plan !== "free";
+
+function openClaudeStep(first = false) {
+  $("claude-step").hidden = !first;
+  $("claude-later").textContent = first ? "Do this later" : "Cancel";
+  $("claude-err").textContent = "";
+  $("claude-form").querySelector(`input[value=${state.summaryBy === "chat" ? "chat" : "code"}]`).checked = true;
+  show("claude");
+  renderClaudeHow(true);
+}
+
+async function renderClaudeHow(check) {
+  const box = $("claude-how");
+  const steps = (list) => `<ol class="steps">${list.map(([a, b]) => `<li><b>${a}</b><small>${b}</small></li>`).join("")}</ol>`;
+  const open = (what, label) => `<button type="button" class="btn full" data-open="${what}">${label}</button>`;
+  if (pickedBy() === "chat") {
+    box.innerHTML = `${steps([["After a call, Minitely tells you it needs its summary", "One click copies the request and opens Claude."], ["Paste it into Claude and press send", "Then copy Claude's answer. Minitely picks it up by itself."], ["Check it and click Send", "Nobody gets anything until you do."]])}
+      <button type="submit" class="btn primary big">Use Free Claude</button>
+      <p class="meta">No Claude account yet? <button type="button" class="link small" data-open="signup">Get one free</button></p>`;
+  } else {
+    if (check) {
+      box.innerHTML = '<p class="meta">Looking for Claude Code on this PC…</p>';
+      try {
+        claudeStatus = await ask(api.claudeStatus);
+      } catch {
+        claudeStatus = { installed: false };
+      }
+      if (pickedBy() !== "code") return; // changed while it was looking
+    }
+    const s = claudeStatus;
+    if (codeReady(s))
+      box.innerHTML = `<p class="found"><span class="dot"></span><span><b>Claude Code is ready on this PC.</b> Minitely uses it with your own account${s.plan ? ` (${esc(s.plan[0].toUpperCase() + s.plan.slice(1))} plan)` : ""}. Each summary uses a little of your plan's limit.</span></p><button type="submit" class="btn primary big">Use my Claude</button>`;
+    else
+      box.innerHTML = `${s.installed ? (s.signedIn && s.plan === "free" ? '<p class="meta">Claude Code is signed in to a free account. It needs Claude Pro or Max, so sign in with that account, or pick Free Claude above.</p>' : steps([["Open Claude Code and sign in", "Use the account with your Pro or Max plan. Minitely never sees your password."], ["Come back here", "Click Check again."]])) : steps([["Install Claude Code", "It's Anthropic's own app. Minitely asks it to write your summaries."], ["Sign in to it once", "Use the account with your Pro or Max plan. Minitely never sees your password."]]) + open("install", "Show me how to install it")}
+        <button type="button" class="btn primary big" id="claude-check">Check again</button>`;
+  }
+  for (const b of box.querySelectorAll("[data-open]")) b.onclick = () => ask(api.openClaude, b.dataset.open).catch((e) => ($("claude-err").textContent = e.message));
+  const again = $("claude-check");
+  if (again) again.onclick = () => renderClaudeHow(true);
+}
+for (const r of $("claude-form").querySelectorAll("input[name=by]")) r.onchange = () => renderClaudeHow(true);
+$("claude-form").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await ask(api.setSummaryBy, pickedBy());
+    route();
+  } catch (err) {
+    $("claude-err").textContent = err.message;
+  }
+};
+$("claude-later").onclick = () => route();
 
 // ---- The frame: status line, menu badge, banners ----
 function nextCall() {
@@ -169,7 +226,7 @@ function renderShell() {
   const u = state.update;
   $("update-banner").hidden = !u?.ready;
   if (u?.ready) $("update-title").textContent = `Minitely ${u.version} is ready to install`;
-  $("key-banner").hidden = state.claudeKey.set || state.claudeKey.claudeCode;
+  $("key-banner").hidden = state.summaryBy !== "none";
   $("about-version").textContent = `Version ${state.version}`;
   $("nav-live").hidden = !b.busy;
 
@@ -192,10 +249,17 @@ $("btn-update").onclick = async () => {
     say(err.message);
   }
 };
-$("btn-add-key").onclick = () => {
-  go("settings");
-  $("key-input").focus();
-};
+$("btn-add-key").onclick = () => openClaudeStep();
+
+/** Calls whose notes haven't gone out yet. Not shown on the Notes page, which already says it. */
+function renderWaiting(list) {
+  const w = list.filter((n) => n.status === "waiting");
+  $("waiting-banner").hidden = !w.length || page === "notes";
+  if (!w.length) return;
+  $("waiting-title").textContent = w.length === 1 ? `"${w[0].title}" is waiting for its summary` : `${w.length} calls are waiting for a summary`;
+  $("waiting-meta").textContent = "Nobody has been sent these notes yet.";
+  $("btn-waiting").onclick = () => openNote(w[0].id);
+}
 $("btn-help").onclick = () => api.openHelp();
 
 // ---- Home: an overview ----
@@ -268,10 +332,10 @@ function renderNextCard(upcoming) {
     return;
   }
   const inThis = state.bot?.busy && state.bot.currentTitle === n.title;
-  $("next-eyebrow").textContent = now ? "Happening now" : "Next call";
+  $("next-eyebrow").textContent = now ? "Happening now" : "Next call,";
   $("next-title").textContent = n.title;
   $("next-meta").textContent = `${when(n.start)} · ${n.guests} invited · ${n.share ? "everyone gets the notes" : "only you get the notes"}`;
-  $("next-count").textContent = now ? (inThis ? "Bot is in" : "Live") : fromNow(n.start);
+  $("next-count").textContent = now ? (inThis ? "· the bot is in" : "") : fromNow(n.start);
   const b = document.createElement("button");
   if (inThis) {
     b.className = "btn primary";
@@ -672,6 +736,7 @@ function attendPanel(c, row) {
     <label class="tick"><input type="checkbox"${c.attend && !c.attendMessage ? "" : " checked"}> Tell people in the chat</label>
     <textarea class="text" rows="2" maxlength="400" aria-label="What to say in the chat"></textarea>
     ${clash}
+    ${state.summaryBy === "chat" ? '<p class="meta"><b>On Free Claude there is no private catch-up.</b> You still get the notes, once you add their summary.</p>' : ""}
     <p class="meta">${c.share ? "Guests still get the normal notes. Only you see the catch-up." : "Only you get the notes."} Keep this PC on and awake, and someone may need to click Admit.</p>
     <div class="del-actions"><button class="btn" type="button" data-a="close">${c.attend ? "Close" : "Cancel"}</button>${c.attend ? '<button class="btn" type="button" data-a="off">Stop attending</button>' : ""}<button class="btn primary" type="submit">${c.attend ? "Save message" : "Attend for me"}</button></div>`;
   const tick = p.querySelector("input");
@@ -721,7 +786,9 @@ async function renderCalls(auto) {
     row.className = "row" + (c.join && (!c.declined || c.attend) ? "" : " dim");
     const tag = c.taggedPrivate ? '<span class="tag">#private</span>' : c.declined ? '<span class="tag">you declined</span>' : "";
     const live = c.live ? '<span class="pill live">Happening now</span>' : "";
-    row.innerHTML = `<div class="info"><div class="title">${esc(c.title)}${tag}${live}</div><div class="meta">${when(c.start)} · ${c.guests} invited</div></div>`;
+    const at = new Date(c.start);
+    const today = at.toDateString() === new Date().toDateString();
+    row.innerHTML = `<div class="date">${today ? "Today" : at.toLocaleDateString([], { weekday: "short" })}<b>${at.getDate()}</b></div><div class="info"><div class="title">${esc(c.title)}${tag}${live}</div><div class="meta">${clock(c.start)} · ${c.guests} invited</div></div>`;
     const att = document.createElement("button");
     att.className = "btn small-btn" + (c.attend ? " attending" : "");
     att.textContent = c.attend ? "Attending for you" : "Attend for me";
@@ -785,6 +852,7 @@ const BADGES = {
   sent: ["Sent", ""],
   improved: ["Improved with Whisper", "good"],
   "not-sent": ["Not sent", "warn"],
+  waiting: ["Needs a summary", "warn"],
   interrupted: ["Interrupted", "warn"],
   "nobody-joined": ["Nobody joined", ""],
   "nothing-said": ["Nothing said", ""],
@@ -798,7 +866,7 @@ function noteRow(n, onOpen) {
   const row = document.createElement("button");
   row.className = "row rowbtn";
   const [label, cls] = BADGES[n.status] || ["", ""];
-  const who = n.status === "recording" ? "in progress" : n.status === "interrupted" ? "stopped before the end" : n.docUrl ? (n.onlyMe ? "only you" : `sent to ${plural(n.sentTo, "person", "people")}`) : "not sent";
+  const who = n.status === "recording" ? "in progress" : n.status === "waiting" ? "not sent yet" : n.status === "interrupted" ? "stopped before the end" : n.docUrl ? (n.onlyMe ? "only you" : `sent to ${plural(n.sentTo, "person", "people")}`) : "not sent";
   row.innerHTML = `<span class="info"><span class="title">${esc(n.title)}</span><span class="meta">${n.start ? when(n.start) + " · " : ""}${who}</span><span><span class="pill flush ${cls}">${label}</span></span></span>`;
   row.onclick = onOpen;
   return row;
@@ -812,6 +880,7 @@ async function renderRecent() {
   } catch {}
   box.innerHTML = "";
   if (!list.length) box.innerHTML = '<div class="empty">No notes yet. They show up here after your first call.</div>';
+  renderWaiting(list);
   $("st-notes").textContent = list.filter((n) => n.docUrl).length;
   for (const n of list.slice(0, 3)) box.append(noteRow(n, () => openNote(n.id)));
 }
@@ -897,10 +966,11 @@ async function showNote(id) {
   const date = n.start ? new Date(n.start).toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   const summary = n.summary.length
     ? `<ul class="bullets">${n.summary.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>`
-    : `<p class="meta">${EMPTY_WHY[n.status] ? EMPTY_WHY[n.status] : n.status === "recording" ? "The call is still being recorded." : n.status === "interrupted" ? "No summary: the recording stopped early." : n.noSummary ? "No summary: add a Claude API key in Settings, or install Claude Code." : "Nothing to summarise: no speech was captured."}</p>`;
+    : `<p class="meta">${EMPTY_WHY[n.status] ? EMPTY_WHY[n.status] : n.status === "recording" ? "The call is still being recorded." : n.status === "interrupted" ? "No summary: the recording stopped early." : n.status === "waiting" ? "Not written yet." : "Nothing to summarise: no speech was captured."}</p>`;
+  const keep = openId === id ? $("sum-text")?.value : ""; // don't lose an answer that's already pasted
   const actions = n.actions.length
     ? `<div class="table">${n.actions.map((a) => `<div class="tr"><span class="task">${esc(a.task)}</span><span class="own">${esc(a.owner || "")}</span><span class="due">${esc(a.due || "")}</span></div>`).join("")}</div>`
-    : '<p class="meta">No action points.</p>';
+    : `<p class="meta">${n.waiting ? "Not written yet." : "No action points."}</p>`;
   const shown = n.transcript.slice(0, 60);
   const more = n.transcript.length - shown.length;
   const transcript = shown.length
@@ -922,6 +992,8 @@ async function showNote(id) {
         </form>
         <p class="meta fine-print">They get the same email and PDF the guests got, and can open the Doc. Separate several addresses with commas.</p>
       </div>`
+    : n.waiting
+    ? `<div class="card pad"><div class="title">Not sent yet</div><p class="meta">${n.willGoTo?.length > 1 ? `Goes to ${plural(n.willGoTo.length, "person", "people")} once the summary is in:` : "Goes to you only, once the summary is in:"}</p><ul class="mail">${(n.willGoTo || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>`
     : EMPTY_WHY[n.status]
     ? `<div class="card pad"><div class="title">${BADGES[n.status][0]}</div><p class="meta">${EMPTY_WHY[n.status]}</p></div>`
     : `<div class="card pad"><div class="title">${n.status === "recording" ? "Still recording" : n.status === "interrupted" ? "Interrupted" : "Not sent"}</div><p class="meta">${n.status === "recording" ? "Notes go out a few minutes after the call ends." : n.status === "interrupted" ? "Minitely was closed or the PC went to sleep during this call, so no notes went out." : "Something stopped these notes going out, for example no internet at the time."}</p></div>`;
@@ -938,6 +1010,7 @@ async function showNote(id) {
       <h3>${esc(n.title)}</h3>
       <div class="meta">${esc(date)}${n.speakers.length ? " · Speakers: " + esc(n.speakers.join(", ")) : ""}</div>
       ${catchupHtml(n)}
+      <div id="add-summary"></div>
       <h4>Summary</h4>${summary}
       <h4>Action points</h4>${actions}
       <h4>Transcript</h4>${transcript}
@@ -952,6 +1025,7 @@ async function showNote(id) {
   const open = $("btn-open-doc");
   if (open) open.onclick = () => api.openDoc(n.delivered.docUrl);
   renderGuestAuto(n.id);
+  if (n.waiting) renderAddSummary(n, keep);
   const again = $("btn-catchup");
   if (again)
     again.onclick = async () => {
@@ -986,6 +1060,84 @@ async function showNote(id) {
         $("send-go").textContent = "Send";
       }
     };
+}
+
+let gotAnswer = null; // { id, text }: Claude's answer, picked up when it was copied
+/** The steps for a call that has no summary yet. */
+function renderAddSummary(n, text = "") {
+  const box = $("add-summary");
+  const picked = gotAnswer?.id === n.id;
+  if (picked) text = gotAnswer.text;
+  const people = n.willGoTo?.length > 1 ? `${n.willGoTo.length} people` : "you";
+  const chat = state.summaryBy === "chat" || state.summaryBy === "none";
+  const ready = n.summary.length > 0;
+  box.innerHTML = `<div class="catchup waiting">${
+    ready
+      ? `<div class="title">These notes are ready, but they didn't go out</div><p class="meta">Check your internet, then send them.</p>
+         <div class="sum-acts"><button class="btn primary" id="sum-send">Send to ${people}</button></div>`
+      : chat
+      ? `<div class="title">1. Get the summary from Claude</div>
+         <p class="meta">This copies the request and the transcript, and opens Claude. Click in Claude's message box, press <b>Ctrl+V</b>, then press send.</p>
+         <div class="sum-acts"><button class="btn${text ? "" : " primary"}" id="sum-copy">Copy and open Claude</button></div>
+         <div class="title">2. ${picked ? "Claude's answer is in" : "Copy Claude's answer"}</div>
+         <p class="meta">${picked ? "Check it below, then send. Nobody has been sent anything yet." : "Click the copy button on Claude's answer. Minitely comes back by itself with the summary filled in. You can also paste it here."}</p>
+         <textarea class="text" id="sum-text" rows="5" aria-label="Claude's answer" placeholder="SUMMARY&#10;- ..."></textarea>
+         <div id="sum-check"></div>
+         <div class="sum-acts"><button class="btn" id="sum-add">Check it</button><button class="link small" id="sum-without">Send without a summary</button></div>`
+      : `<div class="title">Claude hasn't written the summary yet</div><p class="meta">${n.waiting.error ? `The last try failed: ${esc(n.waiting.error)}. ` : ""}Minitely tries again by itself, and sends the notes when it works.</p>
+         <div class="sum-acts"><button class="btn primary" id="sum-send">Try now</button><button class="link small" id="sum-without">Send without a summary</button></div>`
+  }</div>`;
+  const sent = (r) => {
+    gotAnswer = null;
+    $("sum-text") && ($("sum-text").value = "");
+    say(`Sent the notes to ${r.people === 1 ? "you" : `${r.people} people`}.`, true);
+    renderNotes();
+    updateTaskCounts();
+  };
+  const run = async (btn, label, fn) => {
+    const was = btn.textContent;
+    say("");
+    btn.disabled = true;
+    btn.textContent = label;
+    try {
+      await fn();
+    } catch (e) {
+      say(e.message);
+      if (/already been sent|didn't go out/.test(e.message)) renderNotes();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = was;
+    }
+  };
+  const on = (id, fn) => $(id) && ($(id).onclick = (ev) => fn(ev.currentTarget));
+  on("sum-send", (b) => run(b, ready ? "Sending…" : "Asking Claude…", async () => sent(await ask(api.sendWaiting, n.id, false))));
+  on("sum-without", (b) => {
+    if (confirm(`Send only the full transcript to ${people}? They won't get a summary or action points.`)) run(b, "Sending…", async () => sent(await ask(api.sendWaiting, n.id, true)));
+  });
+  on("sum-copy", (b) =>
+    run(b, "Opening…", async () => {
+      await ask(api.copyForClaude, n.id);
+      say("Copied. Press Ctrl+V in Claude, then send. When you copy the answer, Minitely picks it up. It only looks for that answer, for the next 20 minutes.", true);
+    })
+  );
+  const field = $("sum-text");
+  if (!field) return;
+  field.value = text || "";
+  field.oninput = () => {
+    if (picked) gotAnswer = null; // it's the user's text now
+    $("sum-check").innerHTML = "";
+  };
+  on("sum-add", (b) =>
+    run(b, "Checking…", async () => {
+      const pasted = field.value;
+      const r = await ask(api.checkSummary, n.id, pasted);
+      $("sum-check").innerHTML = `<div class="sum-preview"><h4>Summary</h4><ul>${r.summary.map((s) => `<li>${esc(s)}</li>`).join("")}</ul><h4>Action points</h4>${r.action_points.length ? `<ul>${r.action_points.map((a) => `<li>${a.owner ? `<b>${esc(a.owner)}:</b> ` : ""}${esc(a.task)}${a.due ? ` (${esc(a.due)})` : ""}</li>`).join("")}</ul>` : '<p class="meta">None.</p>'}<button class="btn primary" id="sum-go">Looks right, send to ${people}</button></div>`;
+      on("sum-go", (g) => run(g, "Sending…", async () => sent(await ask(api.addSummary, n.id, pasted))));
+      $("sum-go").scrollIntoView({ block: "nearest" });
+      if (picked) $("sum-go").focus({ preventScroll: true });
+    })
+  );
+  if (picked) $("sum-add").click();
 }
 
 /** "Remind them automatically" on a call's note: off unless you switch it on, with addresses you've checked. */
@@ -1024,6 +1176,7 @@ function catchupHtml(n) {
   const c = n.catchup;
   if (!c) return "";
   const top = '<div class="catchup"><div class="title">Your catch-up <span class="pill flush">Only you see this</span></div>';
+  if (c.unavailable) return `${top}<p class="meta">A private catch-up needs Claude Pro or Max, because Minitely asks Claude for it by itself. The notes for this call are below.</p></div>`;
   if (c.failed) return `${top}<p class="meta">Minitely attended for you, but couldn't write the catch-up. The notes below are complete.</p><button class="btn small-btn" id="btn-catchup">Try again</button></div>`;
   const said = (x) => `<blockquote>${esc(x.quote)}<cite>${esc(x.who || "Someone")}, ${mmss(x.at)}</cite></blockquote>`;
   const part = (title, list, line) => (list.length ? `<h4>${title}</h4><ul>${list.map((x) => `<li>${line ? esc(x.text) : ""}${said(x)}</li>`).join("")}</ul>` : "");
@@ -1069,13 +1222,64 @@ function renderWhisper() {
   for (const b of $("set-whisper").querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.v === w.accuracy));
 }
 
+const BY_META = {
+  code: "Claude Code on this PC, with your own Claude Pro or Max plan. Nothing extra to pay.",
+  chat: "Your free Claude account. You add each summary with a few clicks, and notes wait until you do. Ask, catch-ups and \"Is this done?\" need a paid Claude.",
+  key: "Your own Claude API key. You pay Anthropic for what you use.",
+  none: "Not connected yet. Notes go out with the transcript only.",
+};
+let keyPicked = false; // "Claude key" clicked, but no key saved yet
+function renderBy() {
+  const by = keyPicked ? "key" : state.summaryBy;
+  $("by-meta").textContent = BY_META[by];
+  for (const b of $("set-by").querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.v === by));
+  $("key-row").hidden = by !== "key";
+  $("code-row").hidden = by !== "code";
+  $("wait-row").hidden = !["code", "key"].includes(by);
+  setToggle($("set-wait"), state.waitForSummary);
+  renderKey();
+  if (by === "code") checkCode();
+}
+async function checkCode() {
+  $("btn-code").textContent = "Check again";
+  $("btn-code").onclick = checkCode;
+  if (!claudeStatus) $("code-meta").textContent = "Checking…";
+  try {
+    claudeStatus = await ask(api.claudeStatus);
+  } catch {}
+  const s = claudeStatus || {};
+  $("code-meta").textContent = codeReady(s) ? "Found and signed in. Ready." : !s.installed ? "Not found on this PC." : s.plan === "free" ? "Signed in to a free account. It needs Claude Pro or Max." : "Not signed in. Open Claude Code and sign in again.";
+  if (!codeReady(s)) {
+    $("btn-code").textContent = "Fix this";
+    $("btn-code").onclick = () => openClaudeStep();
+  }
+}
+for (const b of $("set-by").querySelectorAll("button"))
+  b.onclick = async () => {
+    say("");
+    const by = b.dataset.v;
+    keyPicked = by === "key" && !state.claudeKey.set;
+    try {
+      if (!keyPicked) await ask(api.setSummaryBy, by);
+      state = await ask(api.state);
+      renderBy();
+      renderShell();
+      if (keyPicked) $("key-input").focus();
+    } catch (e) {
+      say(e.message);
+    }
+  };
+$("set-wait").onclick = () =>
+  flip($("set-wait"), async (v) => {
+    await ask(api.setPref, "waitForSummary", v);
+    state.waitForSummary = v;
+  });
+
 function renderKey() {
   const k = state.claudeKey;
   $("key-meta").innerHTML = k.set
     ? `Saved (ends ${esc(k.hint)}). Notes are written with Claude Haiku 5.5, about $0.002 a call, billed to your key.`
-    : k.claudeCode
-      ? `Not needed: Minitely is using <b>Claude Code</b> on this PC (your Claude subscription) for summaries. Add a key only if you'd rather use the API.`
-      : `Needed for the summary and action points. <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Get a key from Anthropic</a>.`;
+    : `Paste your key to use it. <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Get a key from Anthropic</a>.`;
   $("key-input").placeholder = k.set ? "Paste a new key to replace it" : "sk-ant-…";
   $("key-remove").hidden = !k.set;
 }
@@ -1102,7 +1306,7 @@ function renderSettings() {
   setToggle($("set-notify"), state.notify);
   renderReminders();
   for (const b of document.querySelectorAll("#set-task-age button")) b.setAttribute("aria-checked", String(Number(b.dataset.v) === state.taskAgeDays));
-  renderKey();
+  renderBy();
   renderBot();
   renderWhisper();
 }
@@ -1181,8 +1385,9 @@ $("key-form").onsubmit = async (e) => {
   try {
     await ask(api.setClaudeKey, $("key-input").value);
     $("key-input").value = "";
+    keyPicked = false;
     state = await ask(api.state);
-    renderKey();
+    renderBy();
     renderShell();
   } catch (err) {
     $("key-meta").textContent = err.message;
@@ -1192,10 +1397,10 @@ $("key-form").onsubmit = async (e) => {
   }
 };
 $("key-remove").onclick = async () => {
-  if (!confirm("Remove your Claude API key? Notes will have the transcript only, with no summary.")) return;
+  if (!confirm("Remove your Claude API key? Summaries then come from Claude Code if it's on this PC. Otherwise, pick Free Claude.")) return;
   await ask(api.clearClaudeKey);
   state = await ask(api.state);
-  renderKey();
+  renderBy();
   renderShell();
 };
 $("botname-form").onsubmit = async (e) => {
@@ -1271,8 +1476,13 @@ function refreshPage() {
 api.onNotes(() => {
   if (!inApp()) return;
   updateTaskCounts();
-  if (page === "notes" && $("send-emails")?.value) return; // don't wipe an address being typed
+  if (page === "notes" && ($("send-emails")?.value || $("sum-text")?.value)) return; // don't wipe an address being typed
   if (["home", "notes", "tasks"].includes(page)) refreshPage();
+});
+api.onAnswer((a) => {
+  if (!inApp()) return;
+  gotAnswer = a;
+  openNote(a.id);
 });
 api.onGoto((p) => {
   if (!inApp()) return;

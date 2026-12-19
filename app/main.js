@@ -1,6 +1,6 @@
 // Minitely desktop app: window, tray icon, Google sign-in, setup and the control screen.
 // The note-taking itself lives in ../engine (calendar watcher, Meet bot, Whisper, notes, delivery).
-import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage, powerSaveBlocker, nativeTheme, Notification, powerMonitor } from "electron";
+import { app, BrowserWindow, Tray, Menu, ipcMain, shell, safeStorage, nativeImage, powerSaveBlocker, nativeTheme, Notification, powerMonitor, clipboard } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,10 +12,11 @@ const { autoUpdater } = updaterPkg;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, "..");
 const ICON = path.join(ROOT, "assets", "icon-256.png");
+const LIVE_DOT = path.join(ROOT, "assets", "live-dot.png"); // on the taskbar icon while the bot is in a call
 const TRAY_ICON = path.join(ROOT, "assets", "icon-32.png");
 
 // During development keep the app's data inside the project folder.
-if (!app.isPackaged) app.setPath("userData", path.join(ROOT, ".userdata"));
+if (!app.isPackaged) app.setPath("userData", process.env.MINITELY_USER_DIR || path.join(ROOT, ".userdata"));
 if (!app.requestSingleInstanceLock()) app.quit();
 
 // During development, settings like BOT_EMAIL can come from .env (never shipped).
@@ -87,12 +88,12 @@ const secret = {
 function loadClaudeKey() {
   let key = secret.read(KEY_FILE);
   // Development: a key in .env is moved into the encrypted store once.
-  if (!key && engine.summarize.looksLikeKey(process.env.ANTHROPIC_API_KEY)) {
+  if (!key && engine.route.looksLikeKey(process.env.ANTHROPIC_API_KEY)) {
     key = process.env.ANTHROPIC_API_KEY.trim();
     secret.write(KEY_FILE, key);
   }
   // A placeholder or broken value is ignored (and dropped) rather than used.
-  if (key && !engine.summarize.looksLikeKey(key)) {
+  if (key && !engine.route.looksLikeKey(key)) {
     fs.rmSync(KEY_FILE, { force: true });
     key = "";
   }
@@ -138,7 +139,7 @@ function listenForMoments() {
   const ev = engine.events.events;
   if (!app.isPackaged) globalThis.minitelyDev = { events: ev }; // lets the developer fire test notifications
   const current = () => watcher?.status().currentTitle || "your call";
-  for (const name of ["sent", "empty", "improved"]) ev.on(name, () => win?.webContents.send("minitely:notes"));
+  for (const name of ["sent", "empty", "improved", "needs-summary"]) ev.on(name, () => win?.webContents.send("minitely:notes"));
   const attending = () => Boolean(watcher?.status().attending);
   ev.on("waiting", () => notify("The bot is waiting to be let in", attending() ? `It's attending "${current()}" for you. Ask someone in the call to click Admit.` : `Click Admit in "${current()}" so it can take notes.`, "live"));
   ev.on("joined", () => notify(attending() ? "Minitely is attending for you" : "Minitely is in the call", `Taking notes in "${current()}".`, "live"));
@@ -160,6 +161,13 @@ function listenForMoments() {
   });
   ev.on("empty", (e) => e.attend && tellByEmail(`${e.reason === "nobody-joined" ? "Nobody joined" : "Nothing was said in"} "${e.title}"`, `Minitely attended "${e.title}" for you. ${e.reason === "nobody-joined" ? "Nobody else joined while it waited" : "People joined, but nothing was said"}, so there are no notes.`));
   ev.on("failed", (e) => e.attend && tellByEmail(`Minitely couldn't attend "${e.title}" for you`, `Minitely couldn't attend "${e.title}" for you: ${e.error}. You may want to ask someone in the call for notes.`));
+  ev.on("needs-summary", (e) =>
+    notify(
+      e.why === "chat" ? "Your call needs its summary" : "Your notes are waiting for Claude",
+      e.why === "chat" ? `Click to add the summary for "${e.title}" from Claude. Nobody gets the notes until you do.` : `Claude couldn't write the summary for "${e.title}" yet. Minitely keeps trying.`,
+      `note:${e.id}`
+    )
+  );
   ev.on("empty", (e) => notify(e.reason === "nobody-joined" ? "Nobody joined the call" : "Nothing was said in the call", `No notes were made or sent for "${e.title}".`, `note:${e.id}`));
   ev.on("failed", (e) => notify(`Minitely couldn't ${e.attend ? "attend" : "take notes in"} "${e.title}"`, e.error, "home"));
 }
@@ -301,8 +309,8 @@ async function runFinished() {
         drop(id); // deleted since
         continue;
       }
-      if (note.noSummary) {
-        drop(id); // no Claude set up, so there's nobody to ask
+      if (note.noSummary || !engine.route.automatic()) {
+        drop(id); // Minitely can't ask Claude by itself
         continue;
       }
       try {
@@ -430,6 +438,39 @@ function reminderState() {
   return { ...cfg, next: next ? next.toISOString() : null };
 }
 
+// ---- Calls waiting for a summary (engine/route.js says who writes it) ----
+let finishingWaiting = false;
+const RETRY_AFTER = [5, 10, 30, 60, 120, 240]; // minutes between tries when Claude can't be reached
+const REMIND_AFTER = [2, 20]; // hours, when the summary is yours to add
+async function runWaiting() {
+  if (finishingWaiting || !auth || !prefs().setupDone) return;
+  finishingWaiting = true;
+  try {
+    for (const w of engine.notes.listWaiting()) {
+      const gaveUp = w.why === "failed" && (w.tries || 0) > RETRY_AFTER.length;
+      const mine = !engine.route.automatic() || w.hasNotes || gaveUp;
+      if (mine) {
+        const hours = (Date.now() - Date.parse(w.since)) / 3600e3;
+        const due = REMIND_AFTER.filter((h) => hours >= h).length;
+        if (due > (w.reminded || 0)) {
+          engine.notes.markReminded(w.id, due);
+          notify(`"${w.title}" hasn't been sent yet`, w.hasNotes ? "The summary is in, but the notes didn't go out. Click to send them." : "It's waiting for its summary. Click to add it, or to send the transcript alone.", `note:${w.id}`);
+        }
+        continue;
+      }
+      const wait = RETRY_AFTER[Math.min(w.tries || 0, RETRY_AFTER.length) - 1] || 0;
+      if (w.why === "failed" && Date.now() - Date.parse(w.at) < wait * 60e3) continue;
+      try {
+        await engine.pipeline.finishWaiting(engine.notes.callParts(w.id).file);
+      } catch (e) {
+        console.log(`[waiting] "${w.title}" still couldn't be sent:`, e.message);
+      }
+    }
+  } finally {
+    finishingWaiting = false;
+  }
+}
+
 // ---- Automatic updates (installed app only), from the GitHub releases ----
 let update = null; // { version, ready }
 
@@ -485,7 +526,7 @@ function createWindow() {
     minHeight: 560,
     title: "Minitely",
     icon: ICON,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#07090f" : "#f4f7f5",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#101b17" : "#dfe8dd",
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -525,12 +566,14 @@ function createWindow() {
 
 function showWindow() {
   if (!win) createWindow();
+  if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
 }
 
 function updateTray() {
   const s = watcher?.status() || {};
+  if (process.platform === "win32") win?.setOverlayIcon(s.busy ? nativeImage.createFromPath(LIVE_DOT) : null, s.busy ? "Minitely is in a call" : "");
   const paused = Boolean(auth && prefs().paused);
   const status = !auth ? "Not signed in" : s.busy ? `In a call: ${s.currentTitle}` : watcher ? "Watching your calendar" : "Bot paused";
   tray.setToolTip(`Minitely: ${status}`);
@@ -587,7 +630,9 @@ handle("state", async () => {
     update,
     claudeKey: config.anthropicKey
       ? { set: true, hint: "…" + config.anthropicKey.slice(-4) }
-      : { set: false, claudeCode: engine.claudeCli.claudeCliAvailable() },
+      : { set: false },
+    summaryBy: engine.route.summaryRoute(p),
+    waitForSummary: engine.settings.waitForSummary(p),
   };
 });
 
@@ -615,6 +660,64 @@ handle("saveSetup", async ({ share, botName, startWithWindows }) => {
   startBot();
   updateTray();
   return true;
+});
+
+// Connect Claude. People sign in inside Claude or Claude Code, never in Minitely.
+const CLAUDE_PAGES = { chat: "https://claude.ai/new", signup: "https://claude.ai", install: "https://code.claude.com/docs/en/setup" };
+handle("claudeStatus", async () => engine.claudeCli.claudeCliStatus());
+handle("openClaude", async (what) => {
+  if (!CLAUDE_PAGES[what]) throw new Error("Unknown page");
+  await shell.openExternal(CLAUDE_PAGES[what]);
+  return true;
+});
+handle("setSummaryBy", async (by) => {
+  if (!engine.route.ROUTES.includes(by)) throw new Error("Unknown choice");
+  engine.settings.setPrefs({ summaryBy: by });
+  setTimeout(runWaiting, 1000);
+  return true;
+});
+const waitingNote = (id) => {
+  const n = engine.notes.callParts(String(id || ""));
+  if (!n.data.waiting || n.data.delivered) throw new Error("These notes have already been sent.");
+  return n;
+};
+let stopWatching = () => {};
+/** Claude's answer was copied: bring Minitely to the front with it filled in. Sending is still the user's click. */
+function answerCopied(id, text) {
+  console.log("[claude] picked up the copied answer");
+  showWindow();
+  // Windows often won't let an app take the front by itself; this does it without staying on top.
+  win.setAlwaysOnTop(true);
+  win.focus();
+  win.setAlwaysOnTop(false);
+  win.webContents.send("minitely:answer", { id, text });
+  setTimeout(() => {
+    if (win && !win.isFocused()) notify("Claude's summary is ready", "Click to check it and send the notes.", `note:${id}`);
+  }, 800);
+}
+/** Copies the request and the transcript, then opens Claude. The user pastes and presses send. */
+handle("copyForClaude", async (id) => {
+  id = String(id || "");
+  clipboard.writeText(engine.pipeline.requestText(waitingNote(id).file));
+  stopWatching();
+  stopWatching = engine.route.watchForAnswer({ id, read: () => clipboard.readText(), found: (text) => answerCopied(id, text) });
+  await shell.openExternal(CLAUDE_PAGES.chat);
+  return true;
+});
+handle("checkSummary", async ({ id, text } = {}) => engine.route.parseAnswer(text, id));
+handle("addSummary", async ({ id, text } = {}) => {
+  if (!auth) throw new Error("Sign in with Google first.");
+  const r = await engine.pipeline.finishWaiting(waitingNote(id).file, engine.route.parseAnswer(text, id));
+  stopWatching();
+  return { people: (r.delivered?.recipients || []).length };
+});
+/** "none": the transcript alone. Otherwise try again: ask Claude, or just send if the summary is already in. */
+handle("sendWaiting", async ({ id, without } = {}) => {
+  if (!auth) throw new Error("Sign in with Google first.");
+  const r = await engine.pipeline.finishWaiting(waitingNote(id).file, without ? "no-summary" : undefined);
+  if (!r.delivered) throw new Error(`Claude still couldn't write it${r.waiting?.error ? `: ${r.waiting.error}` : "."}`);
+  stopWatching();
+  return { people: r.delivered.recipients.length };
 });
 
 handle("calls", async (fresh) => {
@@ -821,7 +924,13 @@ handle("setTaskDone", async ({ key, done } = {}) => {
   engine.settings.setPrefs({ tasksDone: all, maybeDone });
   return true;
 });
-handle("note", async (id) => engine.notes.readNote(String(id || ""), liveTitle()));
+handle("note", async (id) => {
+  const n = engine.notes.readNote(String(id || ""), liveTitle());
+  const me = [config.ownerEmail.toLowerCase(), config.botEmail];
+  // Who it will go to once it has a summary, with today's sharing choice for that call.
+  if (n.waiting) n.willGoTo = [config.ownerEmail, ...(engine.settings.shouldShare({ private: n.private, eventId: n.eventId }) ? n.invited.filter((e) => !me.includes(e)) : [])];
+  return n;
+});
 handle("live", async () => {
   const s = watcher?.status();
   return s?.busy ? engine.notes.liveCall(s.currentTitle) : null;
@@ -896,7 +1005,7 @@ handle("setPref", async ({ key, value }) => {
     nativeTheme.themeSource = value;
     return true;
   }
-  if (!["autoInvite", "startWithWindows", "keepAwake", "announceInChat", "notify"].includes(key)) throw new Error("Unknown setting");
+  if (!["autoInvite", "startWithWindows", "keepAwake", "announceInChat", "notify", "waitForSummary"].includes(key)) throw new Error("Unknown setting");
   engine.settings.setPrefs({ [key]: Boolean(value) });
   if (key === "announceInChat") config.announceInChat = Boolean(value);
   if (key === "startWithWindows") applyStartWithWindows(Boolean(value));
@@ -908,12 +1017,14 @@ handle("setClaudeKey", async (key) => {
   await engine.summarize.testKey(key);
   secret.write(KEY_FILE, key);
   config.anthropicKey = key;
+  engine.settings.setPrefs({ summaryBy: "key" });
   return true;
 });
 
 handle("clearClaudeKey", async () => {
   fs.rmSync(KEY_FILE, { force: true });
   config.anthropicKey = "";
+  if (prefs().summaryBy === "key") engine.settings.setPrefs({ summaryBy: undefined });
   return true;
 });
 
@@ -1019,6 +1130,7 @@ Object.assign(engine, {
   guests: await import("../engine/guests.js"),
   finished: await import("../engine/finished.js"),
   claudeCli: await import("../engine/claude-cli.js"),
+  route: await import("../engine/route.js"),
 });
 config = engine.config.config;
 nativeTheme.themeSource = prefs().theme || "system";
@@ -1044,6 +1156,8 @@ setTimeout(runReminders, 5e3);
 setInterval(runReminders, 60e3);
 setTimeout(runFinished, 20e3);
 setInterval(runFinished, 60e3);
+setTimeout(runWaiting, 25e3);
+setInterval(runWaiting, 60e3);
 powerMonitor.on("resume", () => setTimeout(runReminders, 10e3));
 setupUpdates();
 createWindow();
