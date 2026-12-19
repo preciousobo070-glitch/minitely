@@ -29,6 +29,13 @@ Minitely updates itself when a new version comes out (overnight, or when you cli
 - **Bot joins my calls** pauses the bot for everything.
 - **Transcript accuracy:** Auto picks the Whisper size that suits your PC (Fast, Balanced or Accurate) and learns from real calls.
 
+### Tasks, reminders and calls you miss
+
+- **Reminders:** at most one a day about your own open tasks, as a desktop notification and an email. Choose the days and time, or turn them off, in Settings.
+- **Remind them:** email someone from a call about a task they took on. It can also do this automatically, but only for calls where you switch that on, and you're warned first.
+- **Is this done?** When a later call suggests an open task is finished, Minitely asks you. It never ticks a task by itself.
+- **Attend for me:** can't make a call? The bot goes anyway, says so in the chat if you like, and writes a catch-up only you see: what was decided, what you were asked to do, and questions waiting for you. It can't speak in the call.
+
 ### How the bot gets into calls
 
 - **Guest (default):** the bot asks to join under the name you choose, and you click **Admit** once per call.
